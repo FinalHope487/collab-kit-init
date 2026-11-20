@@ -10,7 +10,7 @@ disable-model-invocation: true
 
 | 擁有者 | 檔案 | 安裝與升級時 |
 |---|---|---|
-| kit | 規則檔（`AGENTS.md`）、`docs/procedures/*.md`、`.collab-kit-version` | 每次整份覆寫。規則檔內容不同時舊檔留成 `.bak`。專案不改這些檔 |
+| kit | 規則檔（`AGENTS.md`）、`docs/procedures/*.md`、`.collab-kit-version`、`.collab-kit-manifest` | 每次整份覆寫。規則檔內容不同時舊檔留成 `.bak`（或備份到 `--backup-dir`）。專案不改這些檔 |
 | 專案 | `STATE.md`、`DECISIONS.md`、`QUESTIONS.md`、`ROADMAP.md`、`ROADMAP/`、`docs/spec.md`、`docs/plans/`、`docs/project-rules.md`、`docs/testing.md`、`docs/cold-review.md`、`tools/outline.py` | 缺才建，已存在不覆蓋 |
 | 專案 | `CLAUDE.md` | 只保證它匯入 `AGENTS.md` 與 `STATE.md`。不存在就新建；已有 `@` 匯入時保留原內容、只補缺的行；完全沒有 `@` 匯入時換成兩行匯入並留 `.bak` |
 
@@ -36,16 +36,18 @@ disable-model-invocation: true
 ## 步驟 1：跑腳本
 
 ```bash
-bash <本 skill 目錄>/scripts/install.sh --project <專案根目錄> [--dry-run]
+bash <本 skill 目錄>/scripts/install.sh --project <專案根目錄> [--backup-dir <專案外的目錄>] [--dry-run]
 ```
 
 - 規則一律寫進 `AGENTS.md`，內容不同時舊檔留成 `AGENTS.md.bak`
-- 預檢：`CLAUDE.md` 或 `AGENTS.md` 是 symlink、兩者是同一個檔（硬連結）、任何要寫的檔是目錄或斷掉的 symlink、任何要寫的路徑經過 symlink 目錄（如 `docs`、`tools/hooks`、`.claude`）、`docs/procedures/` 的檔或 `.collab-kit-version` 是 symlink 時，腳本中止（結束碼 3），不寫任何東西（含 `--dry-run`）。把問題清單轉給 user 處理。`.bak` 已存在時不覆蓋，改用 `.bak.1`、`.bak.2`
+- 預檢：`CLAUDE.md` 或 `AGENTS.md` 是 symlink、兩者是同一個檔（硬連結）、任何要寫的檔是目錄或斷掉的 symlink、任何要寫的路徑經過 symlink 目錄（如 `docs`、`tools/hooks`、`.claude`）、`docs/procedures/` 的檔、`.collab-kit-version` 或 `.collab-kit-manifest` 是 symlink 時，腳本中止（結束碼 3），不寫任何東西（含 `--dry-run`）。把問題清單轉給 user 處理。`.bak` 已存在時不覆蓋，改用 `.bak.1`、`.bak.2`
 - `CLAUDE.md` 不存在：新建成 `@AGENTS.md` 與 `@STATE.md` 兩行
 - `CLAUDE.md` 已有單獨一行 `@<路徑>` 匯入：保留原內容，只補缺的 `@AGENTS.md`、`@STATE.md`。原本匯入的其他檔不動；其中若有舊版規則全文，回報會提醒手動移除
 - `CLAUDE.md` 沒有任何 `@` 匯入（規則直接寫在裡面）：換成兩行匯入，舊檔留成 `CLAUDE.md.bak`
 - `.collab-kit-version` 是規則全文加程序檔的內容雜湊。腳本回報印出舊值與新值
-- `--dry-run` 只印出會做什麼
+- `--backup-dir <目錄>`：所有舊檔（規則檔、`CLAUDE.md`、hook 設定、自己裝的 `pre-commit`）改備份到 `<目錄>/<專案相對路徑>`，專案內不留 `.bak`；同名已存在就用 `.1`、`.2`，並在 `<目錄>/index.md` 記一行。目錄必須在專案外、不可含 `.` 或 `..` 路徑段、不可經過 symlink 或一般檔（已存在的目錄裡，`.claude`、`.codex`、`git-hooks`、`index.md` 也不可是 symlink），否則預檢中止。Windows 路徑（`D:\...`）會先轉成 POSIX 形式。user 指定備份位置時才加
+- `.collab-kit-manifest` 列出 kit 擁有的檔與內容雜湊，不算進版本戳。舊清單裡有、kit 已不再出貨的檔，回報會列成「孤兒」並分「內容未改」「專案已改」。腳本不刪孤兒；把清單轉給 user，搬移或刪除由 user 逐檔決定
+- `--dry-run` 只印出會做什麼（含會備份到哪、有哪些孤兒），不建備份目錄、不寫清單
 
 ## 步驟 2：填 `STATE.md`
 
@@ -73,7 +75,7 @@ bash <本 skill 目錄>/scripts/install.sh --project <專案根目錄> [--dry-ru
 
 ## 步驟 4：處理 `.bak` 與被覆寫的程序檔
 
-規則檔或 `CLAUDE.md` 留了 `.bak` 時，逐段看 `.bak`：
+規則檔或 `CLAUDE.md` 留了 `.bak`（用了 `--backup-dir` 時是備份目錄裡的同名檔）時，逐段看舊檔：
 
 - 本專案的目錄、指令、專案專屬規則 → 搬進 `docs/project-rules.md`。通用規則不搬
 - 專案的目標、現階段、目前綁住工作的約束 → 搬進 `STATE.md`
@@ -92,7 +94,7 @@ bash <本 skill 目錄>/scripts/install.sh --project <專案根目錄> [--dry-ru
 bash <本 skill 目錄>/scripts/install.sh --project <專案根目錄> --with-hooks [--allow-push-main] [--dry-run]
 ```
 
-- 安裝內容：`tools/hooks/`（共用核心、兩個 agent 的差異轉接、文件檢查）；兩份設定的 hooks 區塊（冪等合併，舊檔留 `.bak`，其他設定不動）；git `pre-commit`（已有別人的 hook 就不覆蓋）
+- 安裝內容：`tools/hooks/`（共用核心、兩個 agent 的差異轉接、文件檢查）；兩份設定的 hooks 區塊（冪等合併，舊檔留 `.bak` 或備份到 `--backup-dir`，其他設定不動）；git `pre-commit`（已有別人的 hook 就不覆蓋）
 - hook 做什麼：`SessionStart` 把 `STATE.md` 注入上下文（只裝給 Codex，Claude 已由 `CLAUDE.md` 載入）；`PreToolUse` 的 Bash 只擋 push 到 `main`／預設分支與 force push；檔案工具擋改 `AGENTS.md`、`docs/procedures/*.md`、`docs/spec.md` 與碰 `.env`、金鑰憑證檔（Bash 讀 `.env`、改受保護檔不擋）；`pre-commit` 檢查 Markdown 不超過 32 KiB、`STATE.md` 不超過 6 KiB、`CLAUDE.md` 有匯入（擋 commit），文件引用的路徑不存在只警告
 - 專案已在 `docs/project-rules.md` 明寫放行 push `main` 時加 `--allow-push-main`（force push 與檔案工具的保護仍擋）。這是 user 在安裝時的明示決定，不要自己判斷
 - 被擋時 hook 一律回 deny（Codex 不支援 ask），理由要 agent 用內建問答工具問 user，由 user 自己執行。改 `docs/spec.md` 被擋時，agent 改寫 `docs/spec.proposed.md` 並在 `QUESTIONS.md` 開一題，由 user 自己套用
@@ -102,7 +104,8 @@ bash <本 skill 目錄>/scripts/install.sh --project <專案根目錄> --with-ho
 ## 完成後回報
 
 - `AGENTS.md`、`CLAUDE.md` 各自有沒有留 `.bak`（含 `.bak.N`）；`CLAUDE.md` 是補行，還是整份換成兩行；腳本「注意」行列出的其他匯入檔（原文轉給 user，請 user 手動移除其中的舊規則全文）
-- 版本戳的舊值與新值
+- 版本戳的舊值與新值；用了 `--backup-dir` 時，備份目錄的位置
+- 回報裡的「孤兒」逐項原文轉給 user，不自己搬或刪
 - 哪些新建、哪些已存在、哪些被覆寫
 - 步驟 2、3 各項填了什麼，有沒有開成 `QUESTIONS.md` 的題
 - 步驟 4：哪些行搬到哪、哪些授權行沒搬、`git diff docs/procedures/` 找回了什麼、`.bak` 可以刪

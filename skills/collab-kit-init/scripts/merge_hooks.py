@@ -2,11 +2,12 @@
 """把 collab hook 設定冪等地合併進 .claude/settings.json 或 .codex/hooks.json。
 
 用法：
-    merge_hooks.py --target FILE --agent claude|codex [--allow-push-main] (--check | --dry-run | --apply)
+    merge_hooks.py --target FILE --agent claude|codex [--allow-push-main] [--backup PATH] (--check | --dry-run | --apply)
 
   --check    只驗證既有檔案是不是可合併的 JSON（壞掉結束碼 3，不寫任何東西）
   --dry-run  印出會發生什麼，不寫檔
   --apply    寫入；既有檔案內容有變時，舊檔先留成 .bak（已存在就用 .bak.1、.bak.2……）
+  --backup PATH  和 --apply 併用：舊檔改備份到 PATH（不在目標旁留 .bak）；PATH 已被佔用時結束碼 3，不寫任何東西
 
 stdout 一行：created、updated<TAB>備份檔路徑、unchanged。
 只動 SessionStart 與 PreToolUse 兩個事件裡「命令含 tools/hooks/collab_hook.py」的項目：先移除舊的、再加新的，
@@ -114,11 +115,11 @@ def next_bak(path):
 
 
 def parse(argv):
-    opts = {"target": None, "agent": None, "allow": False, "mode": None}
+    opts = {"target": None, "agent": None, "allow": False, "mode": None, "backup": None}
     i = 0
     while i < len(argv):
         a = argv[i]
-        if a in ("--target", "--agent") and i + 1 < len(argv):
+        if a in ("--target", "--agent", "--backup") and i + 1 < len(argv):
             opts[a[2:]] = argv[i + 1]
             i += 2
         elif a == "--allow-push-main":
@@ -157,7 +158,14 @@ def main(argv):
         return 0
     bak = ""
     if existed:
-        bak = next_bak(target)
+        if opts["backup"]:
+            bak = opts["backup"]
+            if os.path.lexists(bak):  # 呼叫端選的名稱已被佔用：不覆寫、不寫穿
+                sys.stderr.write("備份位置已存在：%s\n" % bak)
+                return 3
+            os.makedirs(os.path.dirname(bak) or ".", exist_ok=True)
+        else:
+            bak = next_bak(target)
         shutil.copy2(target, bak)
     os.makedirs(os.path.dirname(target) or ".", exist_ok=True)
     # 暫存檔用 mkstemp（O_EXCL、名稱唯一）：固定名稱會截斷或寫穿任何已佔用該名稱的檔案或 symlink

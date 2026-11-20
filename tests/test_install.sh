@@ -257,6 +257,146 @@ else
   echo "  skip  程序檔 symlink（這個環境建不出檔案 symlink）"
 fi
 
+echo "== --backup-dir：備份寫到專案外，專案內不留 .bak =="
+no_bak_in() { [ -z "$(cd "$1" && find . -path ./.git -prune -o -name '*.bak*' -print)" ]; }
+P="$WORK/bkp"; BK="$WORK/backups/bkp/run1"; mkdir -p "$P"; git -C "$P" init -q
+printf 'v1\n' > "$P/AGENTS.md"; printf '# 我的規則\n直接寫在 CLAUDE.md\n' > "$P/CLAUDE.md"
+bash "$INSTALL" --project "$P" --backup-dir "$BK" > "$WORK/bkp1.out" 2>&1; RC=$?
+check "--backup-dir 結束碼 0" "[ $RC -eq 0 ]"
+check "--backup-dir：專案內沒有任何 .bak" "no_bak_in \"\$P\""
+check "--backup-dir：舊 AGENTS.md 備份在 <dir>/AGENTS.md" "grep -qx 'v1' \"\$BK/AGENTS.md\""
+check "--backup-dir：舊 CLAUDE.md 備份在 <dir>/CLAUDE.md" "grep -q '直接寫在 CLAUDE.md' \"\$BK/CLAUDE.md\""
+check "--backup-dir：index.md 列出兩個備份" "grep -q 'AGENTS.md' \"\$BK/index.md\" && grep -q 'CLAUDE.md' \"\$BK/index.md\""
+check "--backup-dir：回報印出備份位置" "grep -q \"\$BK/AGENTS.md\" \"\$WORK/bkp1.out\""
+printf 'v2\n' > "$P/AGENTS.md"
+bash "$INSTALL" --project "$P" --backup-dir "$BK" > "$WORK/bkp2.out" 2>&1
+check "--backup-dir 重跑：既有備份不被覆寫（仍是 v1）" "grep -qx 'v1' \"\$BK/AGENTS.md\""
+check "--backup-dir 重跑：第二份備份是 <dir>/AGENTS.md.1（v2）" "grep -qx 'v2' \"\$BK/AGENTS.md.1\""
+P="$WORK/bkdry"; BK="$WORK/backups/bkdry"; mkdir -p "$P"; printf 'v1\n' > "$P/AGENTS.md"
+bash "$INSTALL" --project "$P" --backup-dir "$BK" --dry-run > "$WORK/bkdry.out" 2>&1; RC=$?
+check "--backup-dir 加 --dry-run：結束碼 0、不建備份目錄、專案只剩原檔" "[ $RC -eq 0 ] && [ ! -e \"\$BK\" ] && [ \"\$(ls -A \"\$P\")\" = AGENTS.md ]"
+check "--backup-dir 加 --dry-run：回報印出會備份到哪" "grep -q \"\$BK/AGENTS.md\" \"\$WORK/bkdry.out\""
+P="$WORK/bkin"; mkdir -p "$P"; printf 'v1\n' > "$P/AGENTS.md"
+bash "$INSTALL" --project "$P" --backup-dir "$P/backups" > "$WORK/bkin.out" 2>&1; RC=$?
+check "--backup-dir 在專案內：結束碼 3，不寫任何東西" "[ $RC -eq 3 ] && [ \"\$(ls -A \"\$P\")\" = AGENTS.md ]"
+bash "$INSTALL" --project "$P" --backup-dir "$P" > "$WORK/bkin2.out" 2>&1; RC=$?
+check "--backup-dir 就是專案目錄：結束碼 3" "[ $RC -eq 3 ]"
+P="$WORK/bkfile"; mkdir -p "$P"; printf 'x\n' > "$WORK/bk-is-file"
+bash "$INSTALL" --project "$P" --backup-dir "$WORK/bk-is-file/sub" > "$WORK/bkfile.out" 2>&1; RC=$?
+check "--backup-dir 經過一般檔：結束碼 3，不寫任何東西" "[ $RC -eq 3 ] && [ -z \"\$(ls -A \"\$P\")\" ]"
+P="$WORK/bklink"; mkdir -p "$P" "$WORK/bk-real"
+if make_dir_link "$WORK/bk-link" "$WORK/bk-real"; then
+  bash "$INSTALL" --project "$P" --backup-dir "$WORK/bk-link/run" > "$WORK/bklink.out" 2>&1; RC=$?
+  check "--backup-dir 經過 symlink 目錄：結束碼 3，不寫任何東西" "[ $RC -eq 3 ] && [ -z \"\$(ls -A \"\$P\")\" ] && [ -z \"\$(ls -A \"\$WORK/bk-real\")\" ]"
+else
+  echo "  skip  --backup-dir 經過 symlink 目錄（這個環境建不出 symlink 或 junction）"
+fi
+# 路徑含 ..：不存在的那一層之後不會被正規化，/不存在/../<專案>/bk 實際就是專案內
+P="$WORK/bkdots"; mkdir -p "$P"; printf 'v1\n' > "$P/AGENTS.md"
+bash "$INSTALL" --project "$P" --backup-dir "$WORK/no-such-dir/../bkdots/bk" > "$WORK/bkdots.out" 2>&1; RC=$?
+check "--backup-dir 含 ..（繞回專案內）：結束碼 3，專案原樣" "[ $RC -eq 3 ] && [ \"\$(ls -A \"\$P\")\" = AGENTS.md ]"
+bash "$INSTALL" --project "$P" --backup-dir "../bkdots-out/./x" > "$WORK/bkdots2.out" 2>&1; RC=$?
+check "--backup-dir 含 . 或 ..（相對路徑）：結束碼 3" "[ $RC -eq 3 ]"
+# Windows 寫法與大小寫（只在有 cygpath 時測；大小寫案例只在檔案系統不分大小寫時測）
+if command -v cygpath >/dev/null 2>&1; then
+  P="$WORK/bkwin"; BK="$WORK/backups/bkwin"; mkdir -p "$P"; printf 'v1\n' > "$P/AGENTS.md"
+  bash "$INSTALL" --project "$P" --backup-dir "$(cygpath -w "$BK")" > "$WORK/bkwin.out" 2>&1; RC=$?
+  check "--backup-dir 給 Windows 路徑（D:\\…）：照 POSIX 路徑處理，備份在目錄裡" "[ $RC -eq 0 ] && grep -qx 'v1' \"\$BK/AGENTS.md\""
+  P="$WORK/bkwin-in"; mkdir -p "$P"; printf 'v1\n' > "$P/AGENTS.md"
+  bash "$INSTALL" --project "$P" --backup-dir "$(cygpath -w "$P")\\backups" > "$WORK/bkwin2.out" 2>&1; RC=$?
+  check "--backup-dir 給專案內的 Windows 路徑：結束碼 3，專案原樣" "[ $RC -eq 3 ] && [ \"\$(ls -A \"\$P\")\" = AGENTS.md ]"
+fi
+P="$WORK/bkcase"; mkdir -p "$P"; printf 'v1\n' > "$P/AGENTS.md"
+if [ -d "$WORK/BKCASE" ]; then
+  bash "$INSTALL" --project "$P" --backup-dir "$WORK/BKCASE/backups" > "$WORK/bkcase.out" 2>&1; RC=$?
+  check "--backup-dir 只差大小寫仍在專案內：結束碼 3，專案原樣" "[ $RC -eq 3 ] && [ \"\$(ls -A \"\$P\")\" = AGENTS.md ]"
+else
+  echo "  skip  --backup-dir 大小寫（這個檔案系統分大小寫）"
+fi
+# 已存在的備份目錄裡，index.md 與子目錄不得是連結或型別不對
+P="$WORK/bkidx"; BK="$WORK/backups/bkidx"; mkdir -p "$P" "$BK"; printf 'v1\n' > "$P/AGENTS.md"
+if make_file_link "$BK/index.md" "$EXT/new-target.txt"; then
+  bash "$INSTALL" --project "$P" --backup-dir "$BK" > "$WORK/bkidx.out" 2>&1; RC=$?
+  check "備份目錄的 index.md 是斷掉的 symlink：結束碼 3，連結另一端沒被建出來，專案原樣" "[ $RC -eq 3 ] && [ ! -e \"\$EXT/new-target.txt\" ] && [ \"\$(ls -A \"\$P\")\" = AGENTS.md ]"
+  rm -f "$BK/index.md"
+  make_file_link "$BK/index.md" "$EXT/target.txt"
+  bash "$INSTALL" --project "$P" --backup-dir "$BK" > "$WORK/bkidx2.out" 2>&1; RC=$?
+  check "備份目錄的 index.md 指向既有檔：結束碼 3，該檔原樣" "[ $RC -eq 3 ] && [ \"\$(cat \"\$EXT/target.txt\")\" = unrelated ]"
+else
+  echo "  skip  備份目錄的 index.md symlink（這個環境建不出檔案 symlink）"
+fi
+P="$WORK/bksub"; BK="$WORK/backups/bksub"; mkdir -p "$P" "$BK"; printf 'v1\n' > "$P/AGENTS.md"; printf 'x\n' > "$BK/.claude"
+bash "$INSTALL" --project "$P" --backup-dir "$BK" > "$WORK/bksub.out" 2>&1; RC=$?
+check "備份目錄裡的 .claude 是一般檔：結束碼 3，專案原樣（不是寫到一半才失敗）" "[ $RC -eq 3 ] && [ \"\$(ls -A \"\$P\")\" = AGENTS.md ]"
+rm -f "$BK/.claude"; OUT="$WORK/out-bksub"; mkdir -p "$OUT"
+if make_dir_link "$BK/git-hooks" "$OUT"; then
+  bash "$INSTALL" --project "$P" --backup-dir "$BK" > "$WORK/bksub2.out" 2>&1; RC=$?
+  check "備份目錄裡的 git-hooks 是 symlink 目錄：結束碼 3，連結另一端沒被寫、專案原樣" "[ $RC -eq 3 ] && [ -z \"\$(ls -A \"\$OUT\")\" ] && [ \"\$(ls -A \"\$P\")\" = AGENTS.md ]"
+else
+  echo "  skip  備份目錄的子目錄 symlink（這個環境建不出 symlink 或 junction）"
+fi
+if command -v python3 >/dev/null 2>&1; then
+  P="$WORK/bkhooks"; BK="$WORK/backups/bkhooks"; mkdir -p "$P/.claude" "$P/.codex"; git -C "$P" init -q
+  printf '{"permissions": {"allow": ["Bash(ls)"]}}\n' > "$P/.claude/settings.json"
+  printf '{"note": "my-codex-config"}\n' > "$P/.codex/hooks.json"
+  bash "$INSTALL" --project "$P" --with-hooks --backup-dir "$BK" > "$WORK/bkhooks.out" 2>&1; RC=$?
+  check "--with-hooks 加 --backup-dir：結束碼 0、專案內沒有 .bak" "[ $RC -eq 0 ] && no_bak_in \"\$P\""
+  check "--with-hooks 加 --backup-dir：舊 settings.json 備份在 <dir>/.claude/settings.json" "grep -q 'Bash(ls)' \"\$BK/.claude/settings.json\" && ! grep -q collab_hook \"\$BK/.claude/settings.json\""
+  check "--with-hooks 加 --backup-dir：舊 .codex/hooks.json 備份在 <dir>/.codex/hooks.json" "grep -q 'my-codex-config' \"\$BK/.codex/hooks.json\" && ! grep -q collab_hook \"\$BK/.codex/hooks.json\""
+  check "--with-hooks 加 --backup-dir：index.md 列出 settings.json 與 hooks.json" "grep -q '.claude/settings.json' \"\$BK/index.md\" && grep -q '.codex/hooks.json' \"\$BK/index.md\""
+  check "--with-hooks：清單列 tools/hooks 的三個腳本，不列設定檔" "[ \"\$(grep -c '  tools/hooks/' \"\$P/.collab-kit-manifest\")\" = 3 ] && ! grep -q 'settings.json' \"\$P/.collab-kit-manifest\""
+  printf '# local edit\n' >> "$P/.git/hooks/pre-commit"
+  bash "$INSTALL" --project "$P" --with-hooks --backup-dir "$BK" > "$WORK/bkhooks2.out" 2>&1; RC=$?
+  check "--with-hooks 重裝（pre-commit 被改過）：結束碼 0，舊 pre-commit 備份在 <dir>/git-hooks/pre-commit、index.md 有記、專案與 .git/hooks 內沒有 .bak" "[ $RC -eq 0 ] && grep -q 'local edit' \"\$BK/git-hooks/pre-commit\" && grep -q 'git-hooks/pre-commit' \"\$BK/index.md\" && no_bak_in \"\$P\" && no_bak_in \"\$P/.git/hooks\""
+  bash "$INSTALL" --project "$P" --backup-dir "$BK" > "$WORK/bkhooks3.out" 2>&1; RC=$?
+  check "不加 --with-hooks 重裝：結束碼 0，清單仍保留三個 hook 腳本的條目" "[ $RC -eq 0 ] && [ \"\$(grep -c '  tools/hooks/' \"\$P/.collab-kit-manifest\")\" = 3 ]"
+else
+  echo "  skip  --with-hooks 加 --backup-dir（沒有 python3）"
+fi
+
+echo "== .collab-kit-manifest：記下 kit 擁有的檔，回報孤兒，不刪 =="
+P="$WORK/man"; mkdir -p "$P"; git -C "$P" init -q
+bash "$INSTALL" --project "$P" > "$WORK/man1.out" 2>&1
+M="$P/.collab-kit-manifest"
+md5_of() { tr -d '\r' < "$1" | md5sum | cut -c1-32; }
+check "清單存在" "[ -f \"\$M\" ]"
+check "清單列 AGENTS.md 與其雜湊" "grep -qx \"\$(md5_of \"\$P/AGENTS.md\")  AGENTS.md\" \"\$M\""
+for src in "$ASSETS"/procedures/*.md; do
+  n="docs/procedures/$(basename "$src")"
+  check "清單列 $n" "grep -qx \"\$(md5_of \"\$P/$n\")  $n\" \"\$M\""
+done
+check "清單列 .collab-kit-version" "grep -q '  \\.collab-kit-version\$' \"\$M\""
+check "清單不列專案擁有的檔（STATE.md、QUESTIONS.md、CLAUDE.md、docs/project-rules.md）" "! grep -qE '  (STATE\\.md|QUESTIONS\\.md|CLAUDE\\.md|docs/project-rules\\.md)\$' \"\$M\""
+check "清單不列自己" "! grep -q 'collab-kit-manifest' \"\$M\""
+EXPECT_VER="$(cat "$RULES_SRC" "$ASSETS"/procedures/*.md "$ASSETS"/hooks/* | tr -d '\r' | md5sum | cut -c1-12)"
+check "版本戳不含清單（仍只算規則、程序、hook 資產）" "grep -qx \"\$EXPECT_VER\" \"\$P/.collab-kit-version\""
+printf 'old\n' > "$P/docs/procedures/retired-same.md"
+printf 'edited\n' > "$P/docs/procedures/retired-edited.md"
+{ cat "$M"; printf '%s  docs/procedures/retired-same.md\n' "$(md5_of "$P/docs/procedures/retired-same.md")"
+  printf '%s  docs/procedures/retired-edited.md\n' "$(printf 'old\n' | md5sum | cut -c1-32)"
+  printf '%s  docs/procedures/retired-gone.md\n' "$(printf 'x\n' | md5sum | cut -c1-32)"
+  printf '%s  tools/hooks/collab_hook.py\n' "$(printf 'x\n' | md5sum | cut -c1-32)"; } > "$WORK/man.edit"
+cp "$WORK/man.edit" "$M"
+bash "$INSTALL" --project "$P" --dry-run > "$WORK/man-dry.out" 2>&1
+check "--dry-run 也回報孤兒，且不改清單" "grep -q 'retired-same.md' \"\$WORK/man-dry.out\" && cmp -s \"\$M\" \"\$WORK/man.edit\""
+bash "$INSTALL" --project "$P" > "$WORK/man2.out" 2>&1
+check "舊清單有、kit 已不出貨、內容未改：回報孤兒（未改）" "grep -E '孤兒' \"\$WORK/man2.out\" | grep -q 'retired-same.md.*未改'"
+check "舊清單有、kit 已不出貨、內容已改：回報孤兒（已改）" "grep -E '孤兒' \"\$WORK/man2.out\" | grep -q 'retired-edited.md.*已改'"
+check "孤兒檔不被刪除" "[ -f \"\$P/docs/procedures/retired-same.md\" ] && [ -f \"\$P/docs/procedures/retired-edited.md\" ]"
+check "舊清單有但檔案已不在：不回報" "! grep -q 'retired-gone.md' \"\$WORK/man2.out\""
+check "沒裝 hook 時，清單裡的 hook 檔不算孤兒" "! grep -E '孤兒' \"\$WORK/man2.out\" | grep -q 'collab_hook.py'"
+check "新清單不再列孤兒檔" "! grep -q 'retired-' \"\$M\""
+P="$WORK/mandry"; mkdir -p "$P"
+bash "$INSTALL" --project "$P" --dry-run > "$WORK/mandry.out" 2>&1
+check "--dry-run 不寫清單" "[ ! -e \"\$P/.collab-kit-manifest\" ]"
+P="$WORK/manlink"; mkdir -p "$P"; git -C "$P" init -q
+if make_file_link "$P/.collab-kit-manifest" "$EXT/target.txt"; then
+  bash "$INSTALL" --project "$P" > "$WORK/manlink.out" 2>&1; RC=$?
+  check ".collab-kit-manifest 是指向既有檔的 symlink 時結束碼 3，目標檔原樣" "[ $RC -eq 3 ] && [ \"\$(cat \"\$EXT/target.txt\")\" = unrelated ]"
+else
+  echo "  skip  .collab-kit-manifest symlink（這個環境建不出檔案 symlink）"
+fi
+
 echo "== --dry-run 對既有專案不寫任何東西 =="
 P="$WORK/dryold"; mkdir -p "$P/docs/procedures"; git -C "$P" init -q
 printf '舊規則\n' > "$P/AGENTS.md"; printf '規則在內文\n@docs/x.md\n' > "$P/CLAUDE.md"

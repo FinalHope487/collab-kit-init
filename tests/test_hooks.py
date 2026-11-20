@@ -354,6 +354,34 @@ class Merge(unittest.TestCase):
         self.assertEqual(open(t + ".bak").read(), "keep")
         self.assertEqual(json.load(open(t + ".bak.1")), {"x": 1})
 
+    def test_backup_option_copies_to_given_path_and_leaves_no_bak(self):
+        t = os.path.join(self.dir, "proj", "s.json")
+        os.makedirs(os.path.dirname(t))
+        json.dump({"x": 1}, open(t, "w"))
+        dest = os.path.join(self.dir, "backups", "proj", ".claude", "s.json")
+        out = self.merge(t, "codex", "apply", "--backup", dest)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(out.stdout.strip(), "updated\t" + dest)
+        self.assertEqual(json.load(open(dest)), {"x": 1})
+        self.assertEqual(os.listdir(os.path.dirname(t)), ["s.json"])
+
+    def test_backup_option_refuses_a_path_that_is_taken(self):
+        t = os.path.join(self.dir, "s.json")
+        json.dump({"x": 1}, open(t, "w"))
+        dest = os.path.join(self.dir, "taken.json")
+        open(dest, "w").write("keep")
+        out = self.merge(t, "codex", "apply", "--backup", dest)
+        self.assertEqual(out.returncode, 3)
+        self.assertEqual(open(dest).read(), "keep")
+        self.assertEqual(json.load(open(t)), {"x": 1})
+
+    def test_backup_option_unused_when_nothing_changes(self):
+        t = os.path.join(self.dir, "s.json")
+        self.merge(t, "codex", "apply")
+        dest = os.path.join(self.dir, "backups", "s.json")
+        self.assertEqual(self.merge(t, "codex", "apply", "--backup", dest).stdout.strip(), "unchanged")
+        self.assertFalse(os.path.exists(os.path.dirname(dest)))
+
     def _symlink_or_skip(self, target, link):
         try:
             os.symlink(target, link)

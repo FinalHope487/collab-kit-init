@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # collab-kit-init 的安裝腳本：把 assets/ 的規則與模板寫進專案。
-# kit 擁有、每次整份覆寫：規則檔（內容不同時舊檔留成 .bak）、docs/procedures/、.collab-kit-version。
+# kit 擁有、每次整份覆寫：規則檔（內容不同時舊檔留成 .bak，或備份到 --backup-dir）、docs/procedures/、.collab-kit-version、.collab-kit-manifest。
 # 專案擁有、缺才建、已存在不覆蓋：其餘檔案。
 # 偵測驗證指令、搬移舊內容不在這裡做，由 agent 執行（見 SKILL.md）。
 set -euo pipefail
@@ -14,13 +14,17 @@ PROJECT="$PWD"
 DRY=0
 WITH_HOOKS=0
 ALLOW_PUSH_MAIN=0
+BACKUP_DIR=""
 
 usage() {
   cat <<'USAGE'
-用法: install.sh [--project DIR] [--dry-run] [--with-hooks [--allow-push-main]]
+用法: install.sh [--project DIR] [--dry-run] [--backup-dir DIR] [--with-hooks [--allow-push-main]]
 
   --project DIR   專案根目錄（預設：目前工作目錄）
   --dry-run       只印出會做什麼，不寫檔
+  --backup-dir DIR  所有舊檔備份改寫到 DIR/<專案相對路徑>（不在專案內留 .bak；名稱已佔用就用 .1、.2），
+                  並在 DIR/index.md 記一行。DIR 不可在專案內、不可含 . 或 .. 路徑段、不可經過 symlink 或一般檔
+                  （已存在的 DIR 裡，.claude、.codex、git-hooks、index.md 也不可是 symlink）。--dry-run 時不建 DIR
   --with-hooks    另外安裝 agent hook 與 git pre-commit（預設不裝，裝之前要 user 同意；
                   --project 必須是 git 專案的頂層目錄）：
                     tools/hooks/、.claude/settings.json 與 .codex/hooks.json 的 hooks 區塊（冪等合併，舊檔留 .bak）、
@@ -31,10 +35,12 @@ usage() {
 規則檔：一律寫進 AGENTS.md（內容不同時舊檔留成 AGENTS.md.bak；.bak 已存在就依序用 .bak.1、.bak.2，不覆蓋）。
 預檢：CLAUDE.md 或 AGENTS.md 是 symlink、兩者是同一個檔、任何要寫的檔是目錄或斷掉的 symlink、
 任何要寫的路徑經過 symlink 目錄（docs、tools/hooks、.claude 等，寫入會落到專案外）、
-docs/procedures/ 的檔案或 .collab-kit-version 是 symlink（整份覆寫會改到連結的另一端）時，中止（結束碼 3），不寫任何東西（含 --dry-run）。
+docs/procedures/ 的檔案、.collab-kit-version 或 .collab-kit-manifest 是 symlink（整份覆寫會改到連結的另一端）時，中止（結束碼 3），不寫任何東西（含 --dry-run）。
 CLAUDE.md：不存在就新建成 `@AGENTS.md` 與 `@STATE.md` 兩行；已有 `@` 匯入就保留原內容，只補缺的那幾行；
 沒有任何 `@` 匯入（規則直接寫在裡面）就換成兩行匯入，舊檔留成 CLAUDE.md.bak。
 docs/procedures/ 每次整份覆寫。
+.collab-kit-manifest：列出 kit 擁有的檔與內容雜湊（md5，去 CR）。舊清單裡有、kit 已不再出貨的檔回報成「孤兒」
+（分內容未改／已改），腳本不刪；清單本身不算進版本戳。
 其餘檔案缺就建，已存在不覆蓋：
   QUESTIONS.md / STATE.md / DECISIONS.md / docs/spec.md / docs/plans/README.md /
   ROADMAP.md / ROADMAP/later.md / ROADMAP/parked.md /
@@ -49,6 +55,7 @@ while [ $# -gt 0 ]; do
     --dry-run) DRY=1; shift ;;
     --with-hooks) WITH_HOOKS=1; shift ;;
     --allow-push-main) ALLOW_PUSH_MAIN=1; shift ;;
+    --backup-dir) BACKUP_DIR="${2:?--backup-dir 需要路徑}"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *) echo "未知參數: $1" >&2; usage >&2; exit 2 ;;
   esac
@@ -73,7 +80,7 @@ for d in docs docs/plans docs/procedures ROADMAP tools; do
     problem "$d 不是目錄（或是斷掉的 symlink）：無法在底下建檔"
   fi
 done
-PREFLIGHT_FILES="CLAUDE.md AGENTS.md QUESTIONS.md ROADMAP.md ROADMAP/later.md ROADMAP/parked.md DECISIONS.md STATE.md docs/spec.md docs/plans/README.md docs/project-rules.md docs/testing.md docs/cold-review.md tools/outline.py .collab-kit-version"
+PREFLIGHT_FILES="CLAUDE.md AGENTS.md QUESTIONS.md ROADMAP.md ROADMAP/later.md ROADMAP/parked.md DECISIONS.md STATE.md docs/spec.md docs/plans/README.md docs/project-rules.md docs/testing.md docs/cold-review.md tools/outline.py .collab-kit-version .collab-kit-manifest"
 for pf in "$ASSETS"/procedures/*.md; do PREFLIGHT_FILES="$PREFLIGHT_FILES docs/procedures/$(basename "$pf")"; done
 for f in $PREFLIGHT_FILES; do
   if [ -L "$PROJECT/$f" ] && [ ! -e "$PROJECT/$f" ]; then problem "$f 是斷掉的 symlink"
@@ -103,12 +110,57 @@ for f in $PREFLIGHT_FILES; do check_parent_chain "$f"; done
 # 整份覆寫的檔（程序檔、版本戳）若是指向既有檔的 symlink，覆寫會改到連結的另一端。斷掉的 symlink 上面已報過。
 for f in $PREFLIGHT_FILES; do
   case "$f" in
-    docs/procedures/*|.collab-kit-version)
+    docs/procedures/*|.collab-kit-version|.collab-kit-manifest)
       if [ -L "$PROJECT/$f" ] && [ -e "$PROJECT/$f" ]; then
         problem "$f 是 symlink（→ $(readlink "$PROJECT/$f")）：整份覆寫會改到連結的另一端"
       fi ;;
   esac
 done
+# 備份目錄：不接受 . 與 .. 路徑段（不存在的那一層之後，字串串接不會被正規化，.. 能繞出專案內的檢查）；
+# 逐層檢查已存在的部分（不可是 symlink 或一般檔），確認實體路徑不落在專案內（大小寫不分：Git Bash 的 pwd -P 保留輸入的大小寫）；
+# 目錄已存在時，底下會用到的子目錄與 index.md 也逐一檢查。--dry-run 也檢查，但不建目錄。
+lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
+if [ -n "$BACKUP_DIR" ]; then
+  case "$BACKUP_DIR" in
+    [A-Za-z]:|[A-Za-z]:[/\\]*)  # Windows 寫法（D:\x、D:/x）：先轉成 POSIX 路徑，否則會被當成相對路徑
+      if command -v cygpath >/dev/null 2>&1; then BACKUP_DIR="$(cygpath -u "$BACKUP_DIR")"
+      else problem "--backup-dir 是 Windows 路徑（$BACKUP_DIR），這個環境沒有 cygpath 可轉換：請改給 /d/... 形式或相對路徑"; BACKUP_DIR=""; fi ;;
+  esac
+fi
+if [ -n "$BACKUP_DIR" ]; then
+  case "$BACKUP_DIR" in /*) ;; *) BACKUP_DIR="$PWD/$BACKUP_DIR" ;; esac
+  while [ "${BACKUP_DIR%/}" != "$BACKUP_DIR" ] && [ "$BACKUP_DIR" != / ]; do BACKUP_DIR="${BACKUP_DIR%/}"; done
+  bk_last="/"; bk_rest=""; bk_cum=""; bk_bad=0
+  case "$BACKUP_DIR/" in
+    */../*|*/./*|*//*) problem "--backup-dir 含 . 或 .. 或空的路徑段（$BACKUP_DIR）：請給不含這些的路徑"; bk_bad=1 ;;
+  esac
+  if [ "$bk_bad" -eq 0 ]; then
+    IFS=/ read -r -a bk_parts <<< "${BACKUP_DIR#/}"
+    for part in "${bk_parts[@]}"; do
+      [ -n "$part" ] || continue
+      bk_cum="$bk_cum/$part"
+      if [ -n "$bk_rest" ]; then bk_rest="$bk_rest/$part"; continue; fi
+      if [ -L "$bk_cum" ]; then problem "--backup-dir 經過 symlink $bk_cum（→ $(readlink "$bk_cum")）：備份會寫到連結的另一端"; bk_bad=1; break
+      elif [ -d "$bk_cum" ]; then bk_last="$bk_cum"
+      elif [ -e "$bk_cum" ]; then problem "--backup-dir 經過 $bk_cum，但它不是目錄"; bk_bad=1; break
+      else bk_rest="$part"; fi
+    done
+  fi
+  if [ "$bk_bad" -eq 0 ]; then
+    bk_phys="$(cd "$bk_last" && pwd -P)"; bk_phys="${bk_phys%/}${bk_rest:+/$bk_rest}"
+    proj_phys="$(cd "$PROJECT" && pwd -P)"
+    case "$(lower "$bk_phys")/" in "$(lower "$proj_phys")"/*) problem "--backup-dir 在專案內（$bk_phys）：備份要放在專案外" ;; esac
+  fi
+  # 目錄已存在時，底下會寫的位置也不能是連結或型別不對的東西（否則寫穿到專案外，或安裝寫到一半才失敗）
+  if [ "$bk_bad" -eq 0 ] && [ -z "$bk_rest" ]; then
+    for sub in .claude .codex git-hooks; do
+      if [ -L "$BACKUP_DIR/$sub" ]; then problem "備份目錄裡的 $sub 是 symlink（→ $(readlink "$BACKUP_DIR/$sub")）：備份會寫到連結的另一端"
+      elif [ -e "$BACKUP_DIR/$sub" ] && [ ! -d "$BACKUP_DIR/$sub" ]; then problem "備份目錄裡的 $sub 存在但不是目錄：無法在底下放備份"; fi
+    done
+    if [ -L "$BACKUP_DIR/index.md" ]; then problem "備份目錄裡的 index.md 是 symlink（→ $(readlink "$BACKUP_DIR/index.md")）：記錄會寫到連結的另一端"
+    elif [ -e "$BACKUP_DIR/index.md" ] && [ ! -f "$BACKUP_DIR/index.md" ]; then problem "備份目錄裡的 index.md 存在但不是一般檔案"; fi
+  fi
+fi
 if [ "$WITH_HOOKS" -eq 1 ]; then
   if ! command -v python3 >/dev/null 2>&1 || ! python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 7) else 1)' 2>/dev/null; then
     problem "--with-hooks 需要 python3（3.7 以上）：用來合併設定檔與執行 hook"
@@ -206,26 +258,46 @@ mark_touched() { TOUCHED="${TOUCHED}$1
 same_text() { cmp -s <(tr -d '\r' < "$1") <(tr -d '\r' < "$2"); }
 # 已存在的 .bak 不覆蓋：它可能是使用者還沒搬走內容的舊檔。依序用 .bak、.bak.1、.bak.2……
 # 斷掉的 symlink 也算已佔用（-e 對它是 false，cp 會寫穿到連結的另一端）
-next_bak() {
-  local base="$1.bak" n=1
+next_free() {
+  local base="$1" n=1
   if [ ! -e "$base" ] && [ ! -L "$base" ]; then printf '%s' "$base"; return; fi
   while [ -e "$base.$n" ] || [ -L "$base.$n" ]; do n=$((n + 1)); done
   printf '%s' "$base.$n"
+}
+next_bak() { next_free "$1.bak"; }
+# 舊檔要備份到哪：有 --backup-dir 就是 DIR/<相對路徑>，否則是原檔旁的 .bak
+backup_dest() {  # $1=備份用的相對路徑  $2=原檔絕對路徑
+  if [ -n "$BACKUP_DIR" ]; then next_free "$BACKUP_DIR/$1"; else next_bak "$2"; fi
+}
+shown() { case "$1" in "$PROJECT"/*) printf '%s' "${1#"$PROJECT"/}" ;; *) printf '%s' "$1" ;; esac; }
+hash_of() { tr -d '\r' < "$1" | md5sum | cut -c1-32; }
+index_add() {  # $1=專案相對路徑  $2=備份檔  $3=原因；只在 --backup-dir 時記
+  [ -n "$BACKUP_DIR" ] || return 0
+  local idx="$BACKUP_DIR/index.md"
+  if [ ! -e "$idx" ]; then
+    printf '# collab-kit-init 備份\n\n專案：%s\n\n| 時間（UTC） | 專案路徑 | 備份 | 原因 | md5（去 CR） |\n|---|---|---|---|---|\n' "$PROJECT" > "$idx"
+  fi
+  printf '| %s | `%s` | `%s` | %s | `%s` |\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" "${2#"$BACKUP_DIR"/}" "$3" "$(hash_of "$2")" >> "$idx"
+}
+make_backup() {  # $1=原檔  $2=備份檔  $3=專案相對路徑  $4=原因
+  mkdir -p "$(dirname "$2")"
+  cp "$1" "$2"
+  index_add "$3" "$2" "$4"
+  case "$2" in "$PROJECT"/*) mark_touched "${2#"$PROJECT"/}" ;; esac
 }
 
 # ---- 規則檔：整份換成規則全文 ----
 if [ -f "$RULES_FILE" ] && same_text "$RULES_FILE" "$RULES_SRC"; then
   report "已是新版" "$RULES_REL"
 elif [ "$DRY" -eq 1 ]; then
-  if [ -f "$RULES_FILE" ]; then report "待換新" "$RULES_REL（舊檔留成 $(basename "$(next_bak "$RULES_FILE")")）"
+  if [ -f "$RULES_FILE" ]; then report "待換新" "$RULES_REL（舊檔留成 $(shown "$(backup_dest "$RULES_REL" "$RULES_FILE")")）"
   else report "待建立" "$RULES_REL"; fi
 else
   mkdir -p "$(dirname "$RULES_FILE")"
   if [ -f "$RULES_FILE" ]; then
-    BAK="$(next_bak "$RULES_FILE")"
-    cp "$RULES_FILE" "$BAK"
-    report "換新" "$RULES_REL（舊檔留成 ${BAK#"$PROJECT"/}）"
-    mark_touched "${BAK#"$PROJECT"/}"
+    BAK="$(backup_dest "$RULES_REL" "$RULES_FILE")"
+    make_backup "$RULES_FILE" "$BAK" "$RULES_REL" "規則檔換新"
+    report "換新" "$RULES_REL（舊檔留成 $(shown "$BAK")）"
   else
     report "建立" "$RULES_REL"
   fi
@@ -238,14 +310,13 @@ has_import() { printf '%s\n' "$IMPORTS" | grep -qxF -- "$1"; }
 if [ -z "$IMPORTS" ]; then
   WANT="$(printf '@AGENTS.md\n@STATE.md')"
   if [ "$DRY" -eq 1 ]; then
-    if [ -f "$CLAUDE_MD" ]; then report "待換新" "CLAUDE.md（改成匯入 @AGENTS.md 與 @STATE.md；舊檔留成 $(basename "$(next_bak "$CLAUDE_MD")")）"
+    if [ -f "$CLAUDE_MD" ]; then report "待換新" "CLAUDE.md（改成匯入 @AGENTS.md 與 @STATE.md；舊檔留成 $(shown "$(backup_dest CLAUDE.md "$CLAUDE_MD")")）"
     else report "待建立" "CLAUDE.md（匯入 @AGENTS.md 與 @STATE.md）"; fi
   else
     if [ -f "$CLAUDE_MD" ]; then
-      BAK="$(next_bak "$CLAUDE_MD")"
-      cp "$CLAUDE_MD" "$BAK"
-      report "換新" "CLAUDE.md（舊檔留成 ${BAK#"$PROJECT"/}）"
-      mark_touched "${BAK#"$PROJECT"/}"
+      BAK="$(backup_dest CLAUDE.md "$CLAUDE_MD")"
+      make_backup "$CLAUDE_MD" "$BAK" CLAUDE.md "CLAUDE.md 換成匯入檔"
+      report "換新" "CLAUDE.md（舊檔留成 $(shown "$BAK")）"
     else
       report "建立" "CLAUDE.md"
     fi
@@ -330,6 +401,8 @@ if [ "$WITH_HOOKS" -eq 1 ]; then
     margs=(--target "$PROJECT/$hrel" --agent "$hagent")
     if [ "$ALLOW_PUSH_MAIN" -eq 1 ]; then margs+=(--allow-push-main); fi
     if [ "$DRY" -eq 1 ]; then margs+=(--dry-run); else margs+=(--apply); fi
+    mdest="$(backup_dest "$hrel" "$PROJECT/$hrel")"
+    if [ -n "$BACKUP_DIR" ] && [ "$DRY" -eq 0 ]; then margs+=(--backup "$mdest"); fi
     mout="$(python3 "$MERGE_HOOKS" "${margs[@]}")"
     mstatus="${mout%%$'\t'*}"
     mbak=""; case "$mout" in *$'\t'*) mbak="${mout#*$'\t'}" ;; esac
@@ -337,8 +410,12 @@ if [ "$WITH_HOOKS" -eq 1 ]; then
       unchanged) report "已是新版" "$hrel 的 hooks" ;;
       created) if [ "$DRY" -eq 1 ]; then report "待建立" "$hrel"; else report "建立" "$hrel"; mark_touched "$hrel"; fi ;;
       updated)
-        if [ "$DRY" -eq 1 ]; then report "待合併" "$hrel（舊檔會留成 .bak）"
-        else report "合併" "$hrel 的 hooks（舊檔留成 ${mbak#"$PROJECT"/}）"; mark_touched "$hrel"; mark_touched "${mbak#"$PROJECT"/}"; fi ;;
+        if [ "$DRY" -eq 1 ]; then report "待合併" "$hrel（舊檔會留成 $(shown "$mdest")）"
+        else
+          report "合併" "$hrel 的 hooks（舊檔留成 $(shown "$mbak")）"; mark_touched "$hrel"
+          index_add "$hrel" "$mbak" "合併 hooks 區塊"
+          case "$mbak" in "$PROJECT"/*) mark_touched "${mbak#"$PROJECT"/}" ;; esac
+        fi ;;
       *) echo "merge_hooks.py 回傳了無法辨識的結果：$mout" >&2; exit 1 ;;
     esac
   done
@@ -348,12 +425,12 @@ if [ "$WITH_HOOKS" -eq 1 ]; then
   if [ -e "$HOOK_DEST" ] || [ -L "$HOOK_DEST" ]; then
     if [ -f "$HOOK_DEST" ] && [ ! -L "$HOOK_DEST" ] && grep -q 'collab-kit-init pre-commit' "$HOOK_DEST"; then
       if same_text "$HOOK_DEST" "$HOOK_SRC"; then report "已是新版" "git pre-commit"
-      elif [ "$DRY" -eq 1 ]; then report "待覆寫" "git pre-commit（舊檔留成 $(basename "$(next_bak "$HOOK_DEST")")）"
+      elif [ "$DRY" -eq 1 ]; then report "待覆寫" "git pre-commit（舊檔留成 $(shown "$(backup_dest git-hooks/pre-commit "$HOOK_DEST")")）"
       else
-        HBAK="$(next_bak "$HOOK_DEST")"
-        cp "$HOOK_DEST" "$HBAK"
+        HBAK="$(backup_dest git-hooks/pre-commit "$HOOK_DEST")"
+        make_backup "$HOOK_DEST" "$HBAK" git-hooks/pre-commit "覆寫自己裝的 pre-commit"
         cp "$HOOK_SRC" "$HOOK_DEST"; chmod +x "$HOOK_DEST"
-        report "覆寫" "git pre-commit（舊檔留成 $(basename "$HBAK")）"
+        report "覆寫" "git pre-commit（舊檔留成 $(shown "$HBAK")）"
       fi
     else
       report "略過" "git pre-commit：已有別的 hook，不覆蓋。請在它裡面加一行 python3 tools/hooks/doc_check.py"
@@ -377,6 +454,48 @@ else
   printf '%s\n' "$KIT_VER" > "$VER_FILE"
   report "版本" ".collab-kit-version：${OLD_VER:-無} → $KIT_VER"
   mark_touched ".collab-kit-version"
+fi
+
+# ---- 安裝清單：kit 擁有的檔與雜湊；舊清單裡有、kit 已不出貨的檔回報成孤兒（不刪）----
+# 清單不算進版本戳。沒加 --with-hooks 時，舊清單裡的 hook 腳本原樣沿用（它們仍是 kit 出貨的檔，只是這次沒裝）。
+MANIFEST="$PROJECT/.collab-kit-manifest"
+HOOK_FILES="tools/hooks/collab_hook.py tools/hooks/collab_adapters.py tools/hooks/doc_check.py"
+SHIPPED=" $RULES_REL .collab-kit-version $HOOK_FILES "
+for p in "$ASSETS"/procedures/*.md; do SHIPPED="${SHIPPED}docs/procedures/$(basename "$p") "; done
+OLD_MAN=""
+if [ -f "$MANIFEST" ]; then OLD_MAN="$(tr -d '\r' < "$MANIFEST" | grep -vE '^(#|[[:space:]]*$)' || true)"; fi
+CARRY=""
+while read -r mh mp; do
+  [ -n "${mp:-}" ] || continue
+  case "$mp" in /*|*..*) continue ;; esac
+  case "$SHIPPED" in
+    *" $mp "*)
+      case " $HOOK_FILES " in *" $mp "*) if [ "$WITH_HOOKS" -eq 0 ]; then CARRY="${CARRY}$mh  $mp
+"; fi ;; esac ;;
+    *)
+      if [ -f "$PROJECT/$mp" ] && [ ! -L "$PROJECT/$mp" ]; then
+        if [ "$(hash_of "$PROJECT/$mp")" = "$mh" ]; then report "孤兒" "$mp（kit 已不再出貨，內容未改；搬移要 user 逐案確認，腳本不刪）"
+        else report "孤兒" "$mp（kit 已不再出貨，專案已改；先把內容搬走，腳本不刪）"; fi
+      fi ;;
+  esac
+done <<< "$OLD_MAN"
+if [ "$DRY" -eq 1 ]; then
+  report "待寫清單" ".collab-kit-manifest"
+else
+  NEW_MAN="$CARRY"
+  for mp in $SHIPPED; do
+    case " $HOOK_FILES " in *" $mp "*) [ "$WITH_HOOKS" -eq 1 ] || continue ;; esac
+    if [ -f "$PROJECT/$mp" ]; then NEW_MAN="${NEW_MAN}$(hash_of "$PROJECT/$mp")  $mp
+"; fi
+  done
+  NEW_MAN="$(printf '%s' "$NEW_MAN" | LC_ALL=C sort -k2 -u)"
+  if [ "$NEW_MAN" = "$OLD_MAN" ]; then
+    report "清單" ".collab-kit-manifest（未變）"
+  else
+    { echo "# collab-kit-init 安裝清單：kit 擁有、每次整份覆寫的檔（md5，去 CR）。專案不要改這個檔"; printf '%s\n' "$NEW_MAN"; } > "$MANIFEST"
+    report "清單" ".collab-kit-manifest（$(printf '%s\n' "$NEW_MAN" | grep -c .) 個檔）"
+    mark_touched ".collab-kit-manifest"
+  fi
 fi
 
 # ---- 回報 ----
@@ -405,7 +524,8 @@ echo
 echo "== 腳本不做、接下來由你做的 =="
 echo "  步驟 2：STATE.md 還是模板時，照已知事實填目標、契約、下一步、測試指令"
 echo "  步驟 3：偵測本專案的驗證指令、服務埠等，寫進 docs/project-rules.md"
-echo "  步驟 4：留了 .bak 時依 SKILL.md 步驟 4 分流搬（專案規則→docs/project-rules.md、目標與約束→STATE.md、其他 @ 匯入→CLAUDE.md、授權類不搬）；並用 git diff docs/procedures/ 檢查被覆寫的程序檔"
+if [ -n "$BACKUP_DIR" ]; then echo "  備份：舊檔都在 $BACKUP_DIR（清單見 index.md），專案內沒有 .bak"; fi
+echo "  步驟 4：留了 .bak（或 --backup-dir 裡的備份）時依 SKILL.md 步驟 4 分流搬（專案規則→docs/project-rules.md、目標與約束→STATE.md、其他 @ 匯入→CLAUDE.md、授權類不搬）；並用 git diff docs/procedures/ 檢查被覆寫的程序檔"
 if [ "$WITH_HOOKS" -eq 1 ]; then
   echo "== hook 還需要你做 =="
   echo "  Codex：hook 要先被信任才會跑。在 Codex 開 /hooks，核准 collab 的 hook（hook 或腳本有變動時要重新核准）"
