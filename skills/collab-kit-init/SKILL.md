@@ -86,6 +86,8 @@ bash <本 skill 目錄>/scripts/install.sh --project <專案根目錄> [--backup
 
 專案若改過 `docs/procedures/`：腳本已整份覆寫。用 `git diff docs/procedures/` 看被蓋掉的專案改動（改動必須曾經提交過才找得回），把專案專屬的部分搬進 `docs/project-rules.md`，在回報列出。
 
+更新 kit 後，若專案既有 `docs/cold-review.md` 與新版收尾程序的審查收尾條件不一致，列出具體差異與建議修改，由 user 決定是否同步。保留專案自行設定的審查工具、額度與授權，不整份覆寫。
+
 ## 步驟 5：選用的 hook（只在 user 要求時）
 
 預設安裝不碰 hook。裝 hook 會改專案的 `.claude/settings.json`、`.codex/hooks.json` 與 git 的 `pre-commit`，**user 沒有明確要求就不要加 `--with-hooks`**。

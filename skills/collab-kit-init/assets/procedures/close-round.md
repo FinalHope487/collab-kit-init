@@ -1,18 +1,24 @@
 # 程序：動過檔案之後、收尾與 push
 
-觸發：動過檔案，要 commit 或 push。只讀不寫的工作不套用。
+觸發：本輪修改過檔案，進入任務收尾，或要 commit／push。只讀不寫的工作不套用。
 讀者：agent。
+
+完成改動後先驗證。user 明確要求不 commit 時不 commit；否則符合驗證條件就 commit。push 獨立依下方冷審查與推送條件判斷；user 明確要求不 push 時不 push。只要求不 push 不影響符合條件的本地 commit；push 受阻也不影響符合條件的本地 commit。
 
 ## commit
 
-- 驗證綠了就 commit，不攢著。沒綠的不 commit：留在工作目錄，寫進 `ROADMAP.md`〈待辦項目〉標 `[now]`
+- 本輪改動符合 `docs/procedures/verification.md` 的驗證條件後立即 commit，不等待冷審查、push 授權或 user 驗收。只 stage 屬於本輪的檔案與改動，提交前確認 index 沒有本輪外改動。驗證未通過的不 commit：留在工作目錄，寫進 `ROADMAP.md`〈待辦項目〉標 `[now]`。
 - commit 一律遵循 Conventional Commits 格式，明確寫出改動範疇與動機。跑過測試就把指令與通過數寫進 commit message
 - 一輪拆成多個 commit 時，每個 commit 後看 `git log --stat -1`，確認內容與 message 相符再做下一個；push 前全部確認完。git 指令之間用 `&&` 串接，前一步失敗就停
 - 一個 commit 對應一個可單獨回退的決定或一批元件
 
 ## 冷審查（只在這一批有程式碼改動時）
 
-一批任務的程式碼改動全部做完、push 前，對整批 diff 做一整輪完整冷審查。審查者的選擇、合約、備援與「阻擋後續開發」「建議項」的定義，全部照 `docs/cold-review.md`。一次＝送出冷審查並取回結果一次；一整輪＝重複送審直到審查者能宣稱「沒有任何直接阻擋後續開發的潛在問題」，最多送審 3 次；上限、收尾回報與詢問 user 是否再審，照 `docs/cold-review.md`。審查者走到備援第 3 層（主 session 自查）時，審一次並在回報標明「未經獨立審查」，不要求換審查者。只動文件或測試的批次不審。報的每一條先對照程式碼確認，真缺陷照 `docs/procedures/verification.md`〈缺陷修復〉先寫重現測試再修
+一批任務的程式碼改動全部做完後、push 前，對整批 diff 執行冷審查，照 `docs/cold-review.md`。
+
+已驗證的 commit 不必等待冷審查。審查範圍須涵蓋本輪已提交及尚未提交的全部程式碼改動，不得只看最後一個 commit 或工作目錄 diff。
+
+審查確認的缺陷依 `docs/procedures/verification.md` 修復、重新驗證，再依〈commit〉及本程序開頭的條件決定是否 commit。只動文件或測試的批次不審。
 
 ## 紀錄：條件成立才做
 
@@ -30,10 +36,24 @@
 
 ## push
 
-推到目前分支：`git push origin <目前分支>`。推 `main` 或預設分支前，先看 `docs/project-rules.md` 有沒有明寫放行；沒有就先問 user。force push 屬〈必須先問 user〉，未經同意不執行。推之前：
+推到目前分支：`git push origin <目前分支>`。推 `main` 或預設分支前，先看 `docs/project-rules.md` 有沒有明寫放行；沒有就先問 user。force push 屬〈必須先問 user〉，未經同意不執行。
+
+符合下列條件時主動 push，不另行詢問是否執行：
+
+- 本輪應提交的改動已全部 commit。
+- 必要驗證已通過，證據對應最終提交的原始碼狀態。
+- 已完成必要的冷審查，沒有尚未處理的阻擋意見。
+- 即將推送的所有程式碼 commit 均須有對應冷審查證據；先前未審查的 commit 納入本次審查。
+- 確認所有即將推送的 commit 均在本次授權範圍內。
+- 目的 remote 與分支明確，且符合既有推送授權。
+
+額外審查的選擇性詢問、建議項及其他不影響推送的待決事項，不阻擋 push。
+
+推之前：
 
 - 推之前 `git status` 只有自己的改動，確認沒有他人未提交的半成品或衝突
 - 只推綠的：
   - **應測範圍**：push 前最多只允許跑跟改動有關的測試，無關的不跑（改到核心公共模組跑改動相關全套但不盲目跑全體測試，若必須跑任意全套測試需要寫明理由）
   - **免寫自動化測試範圍（UI、手感、POC）或純動文件**：確認無破壞既有測試，附本機執行狀態／log 即放行
 - `git remote -v` 是空的：不得自行設 remote，把「設 remote 後 push」寫進回報第 4 項〈未做的部分〉
+- 有 remote 但沒有 `origin`，或目的 remote／分支不明確時，不自行新增、替換或猜測推送目的地。保留本地 commit 並回報。

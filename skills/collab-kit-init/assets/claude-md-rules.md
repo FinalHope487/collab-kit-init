@@ -77,7 +77,7 @@
 | 要改任何程式或測試 | `docs/procedures/verification.md` |
 | 改動後既有存檔可能讀不起來，或 Schema 變了 | `docs/procedures/data-format.md` |
 | 要把工作交給 fork、子代理或另一個 agent 工具 | `docs/procedures/delegation.md` |
-| 動過檔案，要 commit 或 push | `docs/procedures/close-round.md` |
+| 本輪修改過檔案，進入任務收尾，或要 commit／push | `docs/procedures/close-round.md` |
 | user 要求整理，或文件檢查腳本報錯 | `docs/procedures/chores.md` |
 
 與任務本身無關的整理工作（雜務）不掛在任務結尾，做任務時不讀、不做。
@@ -89,6 +89,7 @@ user 原本要的東西真的能用了才算完成，不是「做完你以為的
 - 交付物已驗證並端上來，等 user 確認；不自己宣告達成。UI/網站設計/任何視覺化呈現成品必須附上對應截圖。
 - 剩下的全卡在 `QUESTIONS.md`：結束時把它們端上來問，不得帶著待決問題宣告完成
 - 任務前提有誤且修法命中〈必須先問 user〉時，及時回報
+- 本輪有檔案改動時，依 `docs/procedures/close-round.md` 完成 commit 與 push；受驗證、授權或環境限制而無法完成的部分，在回報列明原因。不因等待 user 驗收或不影響交付的待決事項而延後可執行的 Git 操作。
 
 # 回報
 
@@ -99,7 +100,7 @@ user 原本要的東西真的能用了才算完成，不是「做完你以為的
 3. `QUESTIONS.md` 全文（若無則寫「無」）
 4. 未做的部分，含沒能力驗的：被權限擋下、環境缺件、少跑的驗證層；驗證跑到哪個規模就寫哪個規模
 5. 有開 fork／子代理，或（經 user 要求）開新 session，或交給 `docs/project-rules.md` 明列的外部 agent 工具時寫一行：開了幾個、用多少額度、分別做了什麼；外部工具另寫呼叫次數與用途
-6. 有跑冷審查時：每一次審出什麼（意見全文）、你的驗證結果與處理、還剩哪些阻擋意見，並問 user 還要不要再審、再審幾次（照 `docs/cold-review.md`〈收尾〉）
+6. 有跑冷審查時，照 `docs/cold-review.md`〈收尾〉回報各次審查意見、驗證結果、處理情況與剩餘阻擋意見。
 
 ---
 
