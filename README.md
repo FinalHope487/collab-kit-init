@@ -55,29 +55,30 @@ skills/collab-kit-init/
 ├── assets/plans-README.md          → docs/plans/README.md
 ├── assets/project-rules.md、testing.md、cold-review.md → docs/
 ├── assets/outline.py               → tools/outline.py
-├── assets/hooks/                   → tools/hooks/、git pre-commit（--with-hooks 才安裝）
-├── scripts/merge_hooks.py          把 hooks 區塊合併進各 agent 的設定檔（見〈選用的 hook〉）
+├── assets/hooks/                   → tools/hooks/、git pre-commit（預設安裝，--no-hooks 不裝）
+├── scripts/merge_hooks.py          把 hooks 區塊合併進各 agent 的設定檔（見〈hook〉）
 └── assets/environment.md           需要時手動複製成 docs/environment.md
 ```
 
-## 選用的 hook
+## hook
 
-預設安裝不碰 hook。`install.sh --with-hooks` 才裝（會改專案的 `.claude/settings.json`、`.codex/hooks.json` 與 git 的 `pre-commit`）。**Claude Code 與 Codex 都用 hook，共用同一份核心**，兩邊相同條件執行相同動作；差異只在輸入格式（集中在 `collab_adapters.py`）與 Codex 專屬的設定。
+`install.sh` 預設就裝 hook（會改專案的 `.claude/settings.json`、`.codex/hooks.json` 與 git 的 `pre-commit`），加 `--no-hooks` 不裝；`--with-hooks` 是舊參數，等同預設。安裝報告的〈安裝的 hook〉段逐項列出事件、matcher、作用與設定檔，安裝的 agent 要原樣列給 user；`--no-hooks` 時寫「未安裝 hook」。**Claude Code 與 Codex 都用 hook，共用同一份核心**，兩邊相同條件執行相同動作；差異只在輸入格式（集中在 `collab_adapters.py`）與 Codex 專屬的設定。
 
 | 項目 | 做什麼 | Claude Code 與 Codex |
 |---|---|---|
-| `SessionStart` | 把 `STATE.md` 注入上下文，「先讀 `STATE.md`」不再靠 agent 遵守 | **只裝給 Codex**：Claude 已由 `CLAUDE.md` 的 `@STATE.md` 載入，再注入是重複。Codex 另設 `additionalContextLimit` |
+| `SessionStart` | 把 `STATE.md` 注入上下文，「先讀 `STATE.md`」不再靠 agent 遵守；註明當輪要求優先、〈下一步〉不授權自動開工；超過 6 KiB 或〈目標〉〈下一步〉缺少、重複、空白時附警告 | **只裝給 Codex**：Claude 已由 `CLAUDE.md` 的 `@STATE.md` 載入，再注入是重複。Codex 另設 `additionalContextLimit` |
 | `PreToolUse`（Bash） | 只擋 push 到 `main`／預設分支與 force push（先剝掉重導向與 `-o` 等帶值選項再解析） | 完全共用 |
-| `PreToolUse`（檔案工具） | 擋改 `AGENTS.md`、`docs/procedures/*.md`、`docs/spec.md`，以及碰 `.env` 與金鑰憑證檔 | 核心共用；Claude 取 `tool_input.file_path`（`Edit`／`Write`／`Read`），Codex 從 `apply_patch` 的 patch 文字解析路徑，差異集中在 `collab_adapters.py` |
+| `PreToolUse`（檔案工具） | 擋改 `docs/spec.md`（一律擋），以及碰 `.env` 與金鑰憑證檔；改 `AGENTS.md` 或 `docs/procedures/*.md` 分兩步（同一 session、同一組檔案計次）：第 1 次先擋，要 agent 想想有沒有更適合的位置（`docs/project-rules.md`、`STATE.md`、`DECISIONS.md`，或寫進 `QUESTIONS.md` 提議回提 kit）；第 2 次起 Claude 回 `ask` 由 user 在權限提示決定，Codex 不支援 `ask`，第 2 次仍擋並要 agent 用內建問答工具問 user，user 同意後第 3 次放行。兩次的理由都寫明：user 沒回答時，把預計改什麼、改到哪個檔寫進 `ROADMAP.md`〈待辦項目〉，這一輪不再動任何文檔 | 核心共用；Claude 取 `tool_input.file_path`（`Edit`／`Write`／`Read`），Codex 從 `apply_patch` 的 patch 文字解析路徑，差異集中在 `collab_adapters.py` |
+| `PostToolUse`＋`Stop`（收尾提醒） | 記下本 session 用檔案工具改過的檔（紀錄在 `.git/collab-close-round/`，不進工作樹）；結束回合時還有沒 commit 的就擋一次，提醒照 `docs/procedures/close-round.md` 收尾。已續跑過一次（`stop_hook_active`）或只是等背景工作時不擋；不 commit、不 push。shell 改的檔、中斷時的改動抓不到 | 核心共用；Claude 記 `Edit`／`Write`／`MultiEdit`／`NotebookEdit`，Codex 記 `apply_patch`。`Stop` 一律輸出 JSON |
 | git `pre-commit` | Markdown 不超過 32 KiB、`STATE.md` 不超過 6 KiB、`CLAUDE.md` 有匯入 `AGENTS.md` 與 `STATE.md`（擋 commit）；文件引用的路徑不存在（只警告） | 與 agent 無關，人與兩個 agent 都適用 |
 
-- 被擋時一律 `deny`：Codex 的 `PreToolUse` 不支援 `ask`（回 `ask` 會讓工具照樣執行）。理由要 agent 用內建問答工具問 user，由 user 自己執行。
+- 被擋時一律 `deny`（唯一例外：Claude 同一 session 第 2 次起改 `AGENTS.md`、`docs/procedures/*.md` 回 `ask`）：Codex 的 `PreToolUse` 不支援 `ask`（回 `ask` 會讓工具照樣執行）。理由要 agent 用內建問答工具問 user，由 user 自己執行。
 - `docs/spec.md` 被擋時，agent 改寫 `docs/spec.proposed.md`（不受擋），內容是修改後的完整內容，並在 `QUESTIONS.md` 開一題，由 user 自己套用。
-- 專案已明寫放行 push `main` 時加 `--allow-push-main`（force push 與檔案工具的保護仍擋）。
+- 專案已明寫放行 push `main` 時加 `--allow-push-main`（force push 與檔案工具的保護仍擋；不能和 `--no-hooks` 併用）。
 - Bash 的 `command` 若是陣列（有些 shell 工具版本如此）會逐項加引號接成字串再檢查；型別異常的輸入一律放行且不崩潰。
 - **不在 hook 範圍**（已實測會放行）：git 別名（`git -c alias.p=push p origin main`）、包在腳本或 `make` 目標裡的 push（`make deploy`）、直譯器內呼叫 git；另外 MCP 工具（例如 GitHub 的 `push_files`、`create_or_update_file`、`merge_pull_request` 可以不經 `git push` 直接動 `main`）不在 matcher 內，兩個 agent 都一樣。`/usr/bin/git push`、`git -C . push` 則會擋。Codex 若以 shell 包裝 `apply_patch`，官方頁面沒有說明這條路徑是否經過檔案保護。Claude Code 另有靜態的 `permissions.deny` 規則，比 hook 強（deny 優先、涵蓋 Bash 的 `cat`／`sed`／`tee`／重導向、解析 symlink、不會逾時放行），但刻意不用：兩邊要共用同一份核心、行為一致；有需要的專案可以自己加在 `.claude/settings.json` 的 `permissions.deny`。
 - 刻意不做：不用正規表示式去猜 Bash 指令會不會改檔或讀 `.env`（又誤擋又漏擋，而且 hook 本來就不是邊界）。Bash 讀 `.env`、改受保護檔不會被擋，靠規則約束；受保護檔只看檔案工具的路徑。
-- `--with-hooks` 要求 `--project` 是 git 專案的頂層目錄：hook 與 `pre-commit` 都以 git 根目錄定位腳本，裝在子目錄會全部失效，預檢會中止。
+- 安裝 hook 要求 `--project` 是 git 專案的頂層目錄：hook 與 `pre-commit` 都以 git 根目錄定位腳本，裝在子目錄會全部失效，預檢會中止（不是 git 專案就加 `--no-hooks`）。
 - Claude Code：互動 session 要先接受專案信任對話框，設定檔裡的 hook 才會執行。
 - hook 只是護欄：兩邊的文件都說明 hook 逾時或出錯時工具會照常執行。腳本出錯一律以結束碼 1 收場，不用結束碼 2（兩邊都當成「阻擋」）。
 - 需要 `python3`（3.7 以上）與 POSIX `sh`；不支援 Windows 的 `commandWindows`。Codex 端的行為依官方文件模擬驗證，未經 Codex 實機測試。
@@ -87,7 +88,7 @@ skills/collab-kit-init/
 下列情況 hook 會**靜默失效**，沒有錯誤訊息，使用者會以為有護欄：
 
 1. **專案沒有被 Codex 信任。** 專案層的 `.codex/hooks.json` 只在受信任的專案載入。
-2. **hook 定義變動後要重新核准。** Codex 以 hook 定義的雜湊記錄信任，新的或變動的 hook 會被標為待審並略過，直到在 `/hooks` 核准。重跑 `install.sh --with-hooks`、改 `--allow-push-main` 都會讓雜湊改變。
+2. **hook 定義變動後要重新核准。** Codex 以 hook 定義的雜湊記錄信任，新的或變動的 hook 會被標為待審並略過，直到在 `/hooks` 核准。重跑 `install.sh`（hook 有改時）、改 `--allow-push-main` 都會讓雜湊改變。
 3. **非互動執行（`codex exec`、CI）沒有人可以核准。** 官方文件說明的做法是先核准過，或明確用 `--dangerously-bypass-hook-trust`；沒有核准的 hook 不會執行。非互動模式下已核准的 hook 是否照常載入，我沒有驗證。
 4. **管理員可以關掉。** 設定 `[features].hooks = false`，或 `allow_managed_hooks_only = true`（只載入管理員的 hook，略過專案與使用者的 hook）。
 
@@ -115,7 +116,7 @@ Codex 從專案根目錄往下，把沿途每一層的 `AGENTS.md`（含 `AGENTS
 
 ```bash
 bash tests/test_install.sh      # 安裝腳本；結尾會再跑一次 hook 測試
-python3 tests/test_hooks.py     # 只跑 hook、pre-commit 與 --with-hooks
+python3 tests/test_hooks.py     # 只跑 hook、pre-commit 與 hook 安裝
 ```
 
 對暫存目錄真跑 `install.sh`，斷言：該建的檔都建了、規則檔與程序檔逐字等於 assets、

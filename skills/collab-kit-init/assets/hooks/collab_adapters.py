@@ -4,7 +4,7 @@
 共用的部分（兩邊格式相同）：
   - Bash 工具：tool_input.command 是指令（字串；有些版本是陣列，shell_command 會接成字串）
 需要各自處理的部分：
-  - 改檔工具：Claude 的 Edit／Write 給 tool_input.file_path；
+  - 改檔工具：Claude 的 Edit／Write 給 tool_input.file_path，NotebookEdit 給 tool_input.notebook_path；
     Codex 的 apply_patch 給 tool_input.command，內容是整段 patch 文字
   - 讀檔工具：Claude 有 Read 工具；Codex 讀檔走 Bash，沒有 Read
 """
@@ -43,6 +43,9 @@ def file_targets(agent, tool_name, tool_input):
     if not isinstance(tool_input, dict):
         return []
     if agent == "claude":
+        if tool_name == "NotebookEdit":
+            path = tool_input.get("notebook_path")
+            return [("edit", path)] if isinstance(path, str) else []
         path = tool_input.get("file_path")
         if not isinstance(path, str):
             return []

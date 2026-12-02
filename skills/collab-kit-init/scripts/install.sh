@@ -12,25 +12,26 @@ MERGE_HOOKS="$SKILL_DIR/scripts/merge_hooks.py"
 
 PROJECT="$PWD"
 DRY=0
-WITH_HOOKS=0
+WITH_HOOKS=1
 ALLOW_PUSH_MAIN=0
 BACKUP_DIR=""
 
 usage() {
   cat <<'USAGE'
-用法: install.sh [--project DIR] [--dry-run] [--backup-dir DIR] [--with-hooks [--allow-push-main]]
+用法: install.sh [--project DIR] [--dry-run] [--backup-dir DIR] [--no-hooks | --allow-push-main]
 
   --project DIR   專案根目錄（預設：目前工作目錄）
   --dry-run       只印出會做什麼，不寫檔
   --backup-dir DIR  所有舊檔備份改寫到 DIR/<專案相對路徑>（不在專案內留 .bak；名稱已佔用就用 .1、.2），
                   並在 DIR/index.md 記一行。DIR 不可在專案內、不可含 . 或 .. 路徑段、不可經過 symlink 或一般檔
                   （已存在的 DIR 裡，.claude、.codex、git-hooks、index.md 也不可是 symlink）。--dry-run 時不建 DIR
-  --with-hooks    另外安裝 agent hook 與 git pre-commit（預設不裝，裝之前要 user 同意；
-                  --project 必須是 git 專案的頂層目錄）：
+  預設會安裝 agent hook 與 git pre-commit（--project 必須是 git 專案的頂層目錄、要有 python3）：
                     tools/hooks/、.claude/settings.json 與 .codex/hooks.json 的 hooks 區塊（冪等合併，舊檔留 .bak）、
-                    git 的 pre-commit（已有別人的 hook 就不覆蓋）
-  --allow-push-main  只和 --with-hooks 併用：專案已明寫放行 push main 時，hook 不擋 push main
-                    （force push 與密鑰檔仍擋）
+                    git 的 pre-commit（已有別人的 hook 就不覆蓋）。裝了哪些 hook 會列在報告〈安裝的 hook〉
+  --no-hooks      不裝 hook 與 pre-commit（非 git 專案、或 user 不要 hook 時用）
+  --with-hooks    舊參數，現在等同預設，保留相容
+  --allow-push-main  專案已明寫放行 push main 時，hook 不擋 push main（force push 與密鑰檔仍擋）；
+                    不能和 --no-hooks 併用
 
 規則檔：一律寫進 AGENTS.md（內容不同時舊檔留成 AGENTS.md.bak；.bak 已存在就依序用 .bak.1、.bak.2，不覆蓋）。
 預檢：CLAUDE.md 或 AGENTS.md 是 symlink、兩者是同一個檔、任何要寫的檔是目錄或斷掉的 symlink、
@@ -54,6 +55,7 @@ while [ $# -gt 0 ]; do
     --project) PROJECT="${2:?--project 需要路徑}"; shift 2 ;;
     --dry-run) DRY=1; shift ;;
     --with-hooks) WITH_HOOKS=1; shift ;;
+    --no-hooks) WITH_HOOKS=0; shift ;;
     --allow-push-main) ALLOW_PUSH_MAIN=1; shift ;;
     --backup-dir) BACKUP_DIR="${2:?--backup-dir 需要路徑}"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
@@ -61,7 +63,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-[ "$ALLOW_PUSH_MAIN" -eq 0 ] || [ "$WITH_HOOKS" -eq 1 ] || { echo "--allow-push-main 只能和 --with-hooks 一起用" >&2; exit 2; }
+[ "$ALLOW_PUSH_MAIN" -eq 0 ] || [ "$WITH_HOOKS" -eq 1 ] || { echo "--allow-push-main 不能和 --no-hooks 一起用" >&2; exit 2; }
 [ -d "$PROJECT" ] || { echo "專案目錄不存在: $PROJECT" >&2; exit 2; }
 [ -f "$RULES_SRC" ] || { echo "找不到規則全文: $RULES_SRC" >&2; exit 2; }
 PROJECT="$(cd "$PROJECT" && pwd)"
@@ -163,7 +165,7 @@ if [ -n "$BACKUP_DIR" ]; then
 fi
 if [ "$WITH_HOOKS" -eq 1 ]; then
   if ! command -v python3 >/dev/null 2>&1 || ! python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 7) else 1)' 2>/dev/null; then
-    problem "--with-hooks 需要 python3（3.7 以上）：用來合併設定檔與執行 hook"
+    problem "安裝 hook 需要 python3（3.7 以上）：用來合併設定檔與執行 hook。不裝 hook 請加 --no-hooks"
   fi
   for d in .claude .codex tools/hooks; do
     if { [ -e "$PROJECT/$d" ] && [ ! -d "$PROJECT/$d" ]; } || { [ -L "$PROJECT/$d" ] && [ ! -e "$PROJECT/$d" ]; }; then
@@ -177,9 +179,9 @@ if [ "$WITH_HOOKS" -eq 1 ]; then
   done
   GIT_TOP="$(git -C "$PROJECT" rev-parse --show-toplevel 2>/dev/null || true)"
   if [ -z "$GIT_TOP" ]; then
-    problem "--with-hooks 需要 git 專案：Codex 的 hook 與 pre-commit 都以 git 根目錄定位腳本（先 git init）"
+    problem "安裝 hook 需要 git 專案：Codex 的 hook 與 pre-commit 都以 git 根目錄定位腳本（先 git init，或加 --no-hooks 不裝 hook）"
   elif [ "$(cd "$GIT_TOP" && pwd -P)" != "$(cd "$PROJECT" && pwd -P)" ]; then
-    problem "--project 不是 git 專案的頂層目錄（頂層是 $GIT_TOP）：hook 以 git 根目錄找腳本，裝在子目錄會全部失效。請對頂層目錄安裝"
+    problem "--project 不是 git 專案的頂層目錄（頂層是 $GIT_TOP）：hook 以 git 根目錄找腳本，裝在子目錄會全部失效。請對頂層目錄安裝，或加 --no-hooks 不裝 hook"
   else
     GIT_HOOKS_DIR="$(git -C "$PROJECT" rev-parse --git-path hooks)"
     case "$GIT_HOOKS_DIR" in /*) ;; *) GIT_HOOKS_DIR="$PROJECT/$GIT_HOOKS_DIR" ;; esac
@@ -381,7 +383,7 @@ for p in "$ASSETS"/procedures/*.md; do
   if [ "$DRY" -eq 1 ]; then report "待覆寫" "$rel"; else mkdir -p "$PROJECT/docs/procedures"; cp "$p" "$PROJECT/$rel"; report "覆寫" "$rel"; fi
   mark_touched "$rel"
 done
-# ---- 選用：agent hook 與 git pre-commit（--with-hooks）----
+# ---- agent hook 與 git pre-commit（預設安裝；--no-hooks 時略過）----
 if [ "$WITH_HOOKS" -eq 1 ]; then
   for hf in collab_hook.py collab_adapters.py doc_check.py; do
     hrel="tools/hooks/$hf"
@@ -457,7 +459,7 @@ else
 fi
 
 # ---- 安裝清單：kit 擁有的檔與雜湊；舊清單裡有、kit 已不出貨的檔回報成孤兒（不刪）----
-# 清單不算進版本戳。沒加 --with-hooks 時，舊清單裡的 hook 腳本原樣沿用（它們仍是 kit 出貨的檔，只是這次沒裝）。
+# 清單不算進版本戳。加 --no-hooks 時，舊清單裡的 hook 腳本原樣沿用（它們仍是 kit 出貨的檔，只是這次沒裝）。
 MANIFEST="$PROJECT/.collab-kit-manifest"
 HOOK_FILES="tools/hooks/collab_hook.py tools/hooks/collab_adapters.py tools/hooks/doc_check.py"
 SHIPPED=" $RULES_REL .collab-kit-version $HOOK_FILES "
@@ -526,7 +528,27 @@ echo "  步驟 2：STATE.md 還是模板時，照已知事實填目標、契約�
 echo "  步驟 3：偵測本專案的驗證指令、服務埠等，寫進 docs/project-rules.md"
 if [ -n "$BACKUP_DIR" ]; then echo "  備份：舊檔都在 $BACKUP_DIR（清單見 index.md），專案內沒有 .bak"; fi
 echo "  步驟 4：留了 .bak（或 --backup-dir 裡的備份）時依 SKILL.md 步驟 4 分流搬（專案規則→docs/project-rules.md、目標與約束→STATE.md、其他 @ 匯入→CLAUDE.md、授權類不搬）；並用 git diff docs/procedures/ 檢查被覆寫的程序檔"
+echo
+echo "== 安裝的 hook（安裝的 agent 要把這一段原樣列給 user）=="
 if [ "$WITH_HOOKS" -eq 1 ]; then
+  if [ "$DRY" -eq 1 ]; then echo "  （--dry-run：以下是會裝的 hook，還沒寫入）"; fi
+  for spec in ".claude/settings.json:claude" ".codex/hooks.json:codex"; do
+    echo "  ${spec%%:*}（${spec##*:}）："
+    while IFS="$(printf '\t')" read -r ev mt why; do
+      [ -n "$ev" ] || continue
+      why="${why%$'\r'}"  # Windows 的 python3 print 會帶 CR
+      if [ "$mt" = "-" ]; then mt=""; fi
+      echo "    - $ev${mt:+（matcher: $mt）}：$why"
+    done < <(python3 "$MERGE_HOOKS" --agent "${spec##*:}" --describe)
+  done
+  if [ "$ALLOW_PUSH_MAIN" -eq 1 ]; then echo "  --allow-push-main：PreToolUse 不擋 push main／預設分支（force push 仍擋）"; fi
+  echo "  git pre-commit：Markdown 不超過 32 KiB、STATE.md 不超過 6 KiB、CLAUDE.md 有匯入（擋 commit）；文件引用的路徑不存在只警告（已有別人的 pre-commit 時見上方〈檔案〉的「略過」）"
+  echo "  hook 腳本：tools/hooks/collab_hook.py、tools/hooks/collab_adapters.py、tools/hooks/doc_check.py"
+else
+  echo "  未安裝 hook（--no-hooks）"
+fi
+if [ "$WITH_HOOKS" -eq 1 ]; then
+  echo
   echo "== hook 還需要你做 =="
   echo "  Codex：hook 要先被信任才會跑。在 Codex 開 /hooks，核准 collab 的 hook（hook 或腳本有變動時要重新核准）"
   echo "  Claude Code：開啟這個專案時接受專案信任對話框；改過設定檔後用 /hooks 確認載入"

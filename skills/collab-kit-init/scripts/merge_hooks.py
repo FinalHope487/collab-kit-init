@@ -3,6 +3,9 @@
 
 用法：
     merge_hooks.py --target FILE --agent claude|codex [--allow-push-main] [--backup PATH] (--check | --dry-run | --apply)
+    merge_hooks.py --agent claude|codex --describe
+
+  --describe 印出這個 agent 會裝的 hook：每行「事件<TAB>matcher<TAB>作用」（matcher 是 - 表示不限工具），不讀寫檔
 
   --check    只驗證既有檔案是不是可合併的 JSON（壞掉結束碼 3，不寫任何東西）
   --dry-run  印出會發生什麼，不寫檔
@@ -10,10 +13,10 @@
   --backup PATH  和 --apply 併用：舊檔改備份到 PATH（不在目標旁留 .bak）；PATH 已被佔用時結束碼 3，不寫任何東西
 
 stdout 一行：created、updated<TAB>備份檔路徑、unchanged。
-只動 SessionStart 與 PreToolUse 兩個事件裡「命令含 tools/hooks/collab_hook.py」的項目：先移除舊的、再加新的，
-其他事件、其他項目原封不動；移除後變成空陣列的事件就刪掉那個鍵；重跑結果相同。
-Claude 只裝 PreToolUse（STATE.md 已經由 CLAUDE.md 的 @STATE.md 載入，SessionStart 再注入是重複）；
-Codex 裝 SessionStart 與 PreToolUse。
+只動 SessionStart、PreToolUse、PostToolUse、Stop 四個事件裡「命令含 tools/hooks/collab_hook.py」的項目：
+先移除舊的、再加新的，其他事件、其他項目原封不動；移除後變成空陣列的事件就刪掉那個鍵；重跑結果相同。
+Claude 裝 PreToolUse、PostToolUse、Stop（STATE.md 已經由 CLAUDE.md 的 @STATE.md 載入，SessionStart 再注入是重複）；
+Codex 四個都裝。PostToolUse 與 Stop 是收尾提醒：記下檔案工具改過的檔，結束回合時還沒 commit 就擋一次。
 """
 import json
 import os
@@ -38,12 +41,14 @@ def command(agent, allow_push_main):
     return "sh -c '%s; %s; exec python3 \"$f\" --agent %s%s'" % (base, _SCRIPT_CHECK, agent, extra)
 
 
-OUR_EVENTS = ("SessionStart", "PreToolUse")
+OUR_EVENTS = ("SessionStart", "PreToolUse", "PostToolUse", "Stop")
 
 
 def desired(agent, allow_push_main):
     cmd = command(agent, allow_push_main)
     pre = {"type": "command", "command": cmd, "timeout": 10, "statusMessage": "檢查 collab 規則"}
+    post = {"type": "command", "command": cmd, "timeout": 10}
+    stop = {"type": "command", "command": cmd, "timeout": 30, "statusMessage": "檢查是否還有沒 commit 的改動"}
     if agent == "codex":
         start = {"type": "command", "command": cmd, "timeout": 10, "statusMessage": "載入 STATE.md"}
         # Codex 預設只讓每個 hook 的 additionalContext 佔約 2500 token，STATE.md 可能被截成預覽。
@@ -51,8 +56,31 @@ def desired(agent, allow_push_main):
         return {
             "SessionStart": [{"matcher": "startup|resume|clear|compact", "hooks": [start]}],
             "PreToolUse": [{"matcher": "Bash|apply_patch", "hooks": [pre]}],
+            "PostToolUse": [{"matcher": "apply_patch", "hooks": [post]}],
+            "Stop": [{"hooks": [stop]}],
         }
-    return {"PreToolUse": [{"matcher": "Bash|Edit|Write|MultiEdit|Read", "hooks": [pre]}]}
+    return {
+        "PreToolUse": [{"matcher": "Bash|Edit|Write|MultiEdit|Read", "hooks": [pre]}],
+        "PostToolUse": [{"matcher": "Edit|Write|MultiEdit|NotebookEdit", "hooks": [post]}],
+        "Stop": [{"hooks": [stop]}],
+    }
+
+
+# 給安裝報告用的一句話說明；鍵是事件名稱。desired() 新增事件時一併補上（測試會檢查）
+PURPOSE = {
+    "SessionStart": "開工時把 STATE.md 注入上下文，STATE.md 超過上限或〈目標〉〈下一步〉有問題時附警告",
+    "PreToolUse": "擋 push main／預設分支與 force push、改 docs/spec.md、碰 .env 與金鑰檔；"
+    "改 AGENTS.md 或 docs/procedures/ 先要 agent 重想位置，第 2 次起交給 user",
+    "PostToolUse": "記下檔案工具改過的檔（存在 .git 內，不進工作樹）",
+    "Stop": "結束回合時還有沒 commit 的改動就擋一次，提醒照 docs/procedures/close-round.md 收尾",
+}
+
+
+def describe(agent):
+    for event, groups in desired(agent, False).items():
+        for group in groups:
+            print("%s\t%s\t%s" % (event, group.get("matcher") or "-", PURPOSE[event]))
+    return 0
 
 
 def is_ours(handler):
@@ -125,11 +153,13 @@ def parse(argv):
         elif a == "--allow-push-main":
             opts["allow"] = True
             i += 1
-        elif a in ("--check", "--dry-run", "--apply"):
+        elif a in ("--check", "--dry-run", "--apply", "--describe"):
             opts["mode"] = a[2:]
             i += 1
         else:
             raise ValueError("未知參數：%s" % a)
+    if opts["mode"] == "describe" and opts["agent"] in ("claude", "codex"):
+        return opts
     if not opts["target"] or opts["agent"] not in ("claude", "codex") or not opts["mode"]:
         raise ValueError("需要 --target、--agent claude|codex，以及 --check／--dry-run／--apply 其中之一")
     return opts
@@ -141,6 +171,8 @@ def main(argv):
     except ValueError as exc:
         sys.stderr.write("merge_hooks: %s\n" % exc)
         return 2
+    if opts["mode"] == "describe":
+        return describe(opts["agent"])
     target = opts["target"]
     try:
         existing, existed = load(target)

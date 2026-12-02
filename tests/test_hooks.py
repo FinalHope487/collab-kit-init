@@ -1,4 +1,4 @@
-"""agent hook、git pre-commit 與 --with-hooks 安裝的驗收。
+"""agent hook、git pre-commit 與 hook 安裝（預設安裝，--no-hooks 不裝）的驗收。
 
 用法: python3 tests/test_hooks.py
 Codex 無法在這裡真正執行，所以 Codex 端用「官方文件規定的 stdin 格式」模擬輸入；Claude 端同樣以文件格式模擬。
@@ -73,6 +73,29 @@ class CoreHook(unittest.TestCase):
             done = hook(agent, {"hook_event_name": "SessionStart", "cwd": self.repo, "source": "startup"})
             self.assertEqual(done.returncode, 0)
             self.assertIn("目標：試試看", done.stdout)
+
+    def test_session_start_warns_when_state_breaks_the_template(self):
+        path = os.path.join(self.repo, "STATE.md")
+        good = "# 現況\n\n## 目標\n做完 A\n\n## 下一步\n做 B\n"
+        cases = (
+            (good, None),
+            ("# 現況\n\n## 目標\n做完 A\n", "〈下一步〉"),
+            (good + "\n## 目標\n重複\n", "〈目標〉"),
+            ("## 目標\n\n## 下一步\n做 B\n", "〈目標〉是空的"),
+            (good + "x" * 6200, "6 KiB"),
+        )
+        for text, warning in cases:
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(text)
+            done = hook("codex", {"hook_event_name": "SessionStart", "cwd": self.repo})
+            self.assertEqual(done.returncode, 0)
+            self.assertIn("做", done.stdout)
+            self.assertIn("不授權自動開工", done.stdout)
+            if warning is None:
+                self.assertNotIn("需要修", done.stdout)
+            else:
+                self.assertIn("需要修", done.stdout, warning)
+                self.assertIn(warning, done.stdout)
 
     def test_session_start_without_state_is_silent(self):
         done = hook("claude", {"hook_event_name": "SessionStart", "cwd": self.repo})
@@ -225,6 +248,84 @@ class CoreHook(unittest.TestCase):
             _, reason = decision(hook("claude", payload))
             self.assertEqual(reason is not None, expect_deny, (tool, path))
 
+    def rules_attempt(self, agent, session="s1", path="AGENTS.md"):
+        """回傳 (permissionDecision 或 None＝放行, 理由)。"""
+        if agent == "claude":
+            extra = {"tool_name": "Edit", "tool_input": {"file_path": os.path.join(self.repo, path)}}
+        else:
+            extra = {"tool_name": "apply_patch", "tool_input": {"command": "*** Begin Patch\n*** Update File: %s\n@@\n-a\n+b\n*** End Patch" % path}}
+        payload = dict({"hook_event_name": "PreToolUse", "cwd": self.repo, "session_id": session}, **extra)
+        done = hook(agent, payload)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        if not done.stdout.strip():
+            return None, None
+        out = json.loads(done.stdout)["hookSpecificOutput"]
+        return out["permissionDecision"], out["permissionDecisionReason"]
+
+    def test_rules_first_attempt_denies_with_better_homes(self):
+        for path in ("AGENTS.md", "docs/procedures/close-round.md"):
+            for agent in ("claude", "codex"):
+                verdict, reason = self.rules_attempt(agent, session=agent + path, path=path)
+                self.assertEqual(verdict, "deny", (agent, path))
+                for home in ("docs/project-rules.md", "STATE.md", "DECISIONS.md", "QUESTIONS.md", "ROADMAP.md"):
+                    self.assertIn(home, reason, (agent, path, home))
+                self.assertIn("再試一次", reason)
+                self.assertIn(path, reason)
+
+    def test_rules_second_attempt_claude_asks(self):
+        self.rules_attempt("claude", session="c")
+        verdict, reason = self.rules_attempt("claude", session="c")
+        self.assertEqual(verdict, "ask")
+        self.assertIn("重裝會被覆寫", reason)
+        self.assertIn("ROADMAP.md", reason)
+        self.assertEqual(self.rules_attempt("claude", session="c")[0], "ask")  # 第 3 次起仍交給 user
+
+    def test_rules_codex_asks_user_then_allows_third_attempt(self):
+        self.rules_attempt("codex", session="x")
+        verdict, reason = self.rules_attempt("codex", session="x")
+        self.assertEqual(verdict, "deny")
+        self.assertIn("問答工具", reason)
+        self.assertIn("再改一次即放行", reason)
+        self.assertIn("ROADMAP.md", reason)
+        self.assertEqual(self.rules_attempt("codex", session="x"), (None, None))
+
+    def test_rules_count_per_file(self):
+        self.rules_attempt("claude", session="s", path="AGENTS.md")
+        self.assertEqual(self.rules_attempt("claude", session="s", path="AGENTS.md")[0], "ask")
+        # 對 AGENTS.md 的第 2 次不會讓程序檔跳過第 1 次的重想
+        self.assertEqual(self.rules_attempt("claude", session="s", path="docs/procedures/questions.md")[0], "deny")
+
+    def test_spec_is_never_two_step(self):
+        for agent in ("claude", "codex"):
+            for _ in range(3):
+                verdict, reason = self.rules_attempt(agent, session="spec" + agent, path="docs/spec.md")
+                self.assertEqual(verdict, "deny")
+                self.assertIn("spec.proposed.md", reason)
+
+    def test_rules_counts_per_session_and_stays_out_of_work_tree(self):
+        self.rules_attempt("claude", session="a")
+        self.assertEqual(self.rules_attempt("claude", session="b")[0], "deny")
+        self.assertEqual(self.rules_attempt("claude", session="a")[0], "ask")
+        self.assertEqual(git(self.repo, "status", "--porcelain", "--untracked-files=all").strip(), "")
+
+    def test_rules_broken_record_falls_back_to_deny(self):
+        self.rules_attempt("claude", session="s1")
+        store = os.path.join(self.repo, ".git", "collab-rules-edit")
+        for name in os.listdir(store):
+            with open(os.path.join(store, name), "w") as f:
+                f.write("not a number")
+        for agent in ("claude", "codex"):
+            verdict, reason = self.rules_attempt(agent, session="s1")
+            self.assertEqual(verdict, "deny", agent)
+            self.assertIn("由 kit 擁有", reason)
+
+    def test_patch_touching_agents_md_and_spec_still_denies_for_spec(self):
+        self.rules_attempt("codex", session="s1")
+        text = "*** Begin Patch\n*** Update File: AGENTS.md\n@@\n-a\n+b\n*** Update File: docs/spec.md\n@@\n-a\n+b\n*** End Patch"
+        payload = {"hook_event_name": "PreToolUse", "cwd": self.repo, "session_id": "s1", "tool_name": "apply_patch", "tool_input": {"command": text}}
+        _, reason = decision(hook("codex", payload))
+        self.assertIn("spec.proposed.md", reason)
+
     def test_codex_apply_patch(self):
         def patch(*paths):
             body = "".join("*** Update File: %s\n@@\n-a\n+b\n" % p for p in paths)
@@ -293,10 +394,12 @@ class CoreHook(unittest.TestCase):
         for payload in (
             {"hook_event_name": "PreToolUse", "cwd": self.repo, "tool_name": "mcp__x__y", "tool_input": {"a": 1}},
             {"hook_event_name": "PostToolUse", "cwd": self.repo, "tool_name": "Bash", "tool_input": {"command": "cat .env"}},
-            {"hook_event_name": "Stop", "cwd": self.repo},
         ):
             done = hook("claude", payload)
             self.assertEqual((done.returncode, done.stdout), (0, ""))
+        # Stop 沒有 session_id 就沒有紀錄可查：放行，但照 Codex 的要求仍輸出 JSON
+        done = hook("claude", {"hook_event_name": "Stop", "cwd": self.repo})
+        self.assertEqual((done.returncode, done.stdout), (0, "{}"))
 
     def test_errors_never_exit_with_2(self):
         for stdin, args in (("not json", ["--agent", "claude"]), ("[]", ["--agent", "codex"]), ("{}", ["--agent", "x"]), ("{}", [])):
@@ -314,6 +417,114 @@ class CoreHook(unittest.TestCase):
         self.assertIn("中文內容", done.stdout)
         _, reason = decision(hook("claude", bash_payload(d, "git push origin dev")))
         self.assertIsNone(reason)
+
+
+def commit_all(repo, message="c"):
+    git(repo, "add", "-A")
+    git(repo, "-c", "user.email=a@b", "-c", "user.name=t", "commit", "-q", "-m", message)
+
+
+class CloseRound(unittest.TestCase):
+    """PostToolUse 記下檔案工具改過的檔，Stop 時還沒 commit 就擋一次。"""
+
+    def setUp(self):
+        self.repo = new_repo()
+        self.addCleanup(shutil.rmtree, self.repo, True)
+        with open(os.path.join(self.repo, "a.txt"), "w") as f:
+            f.write("one\n")
+        commit_all(self.repo, "a")
+
+    def write(self, rel, text):
+        full = os.path.join(self.repo, rel)
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+        with open(full, "w", encoding="utf-8") as f:
+            f.write(text)
+        return full
+
+    def edited(self, rel, text="two\n", agent="claude", session="s1"):
+        full = self.write(rel, text)
+        if agent == "claude":
+            payload = {"tool_name": "Edit", "tool_input": {"file_path": full}}
+        else:
+            payload = {"tool_name": "apply_patch", "tool_input": {"command": "*** Begin Patch\n*** Update File: %s\n*** End Patch\n" % rel}}
+        payload.update({"hook_event_name": "PostToolUse", "cwd": self.repo, "session_id": session})
+        done = hook(agent, payload)
+        self.assertEqual((done.returncode, done.stdout), (0, ""), done.stderr)
+
+    def stop(self, agent="claude", session="s1", **extra):
+        payload = {"hook_event_name": "Stop", "cwd": self.repo, "session_id": session}
+        payload.update(extra)
+        done = hook(agent, payload)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        reply = json.loads(done.stdout)
+        return reply.get("reason") if reply.get("decision") == "block" else None
+
+    def test_uncommitted_edit_blocks_once_and_points_to_procedure(self):
+        self.edited("a.txt")
+        reason = self.stop()
+        self.assertIn("a.txt", reason)
+        self.assertIn("docs/procedures/close-round.md", reason)
+        self.assertIsNone(self.stop(stop_hook_active=True))
+        self.assertIsNone(self.stop(background_tasks=[{"id": "x"}]))
+
+    def test_both_agents(self):
+        for agent in ("claude", "codex"):
+            self.edited("a.txt", text=agent + "\n", agent=agent, session=agent)
+            self.assertIn("a.txt", self.stop(agent=agent, session=agent), agent)
+
+    def test_commit_after_edit_clears_it(self):
+        self.edited("a.txt")
+        commit_all(self.repo)
+        self.assertIsNone(self.stop())
+
+    def test_new_untracked_file_counts_until_committed(self):
+        self.edited("docs/new.md", "x\n")
+        self.assertIn("docs/new.md", self.stop())
+        commit_all(self.repo)
+        self.assertIsNone(self.stop())
+
+    def test_edit_reverted_to_clean_is_forgotten(self):
+        self.edited("a.txt")
+        self.write("a.txt", "one\n")
+        self.assertIsNone(self.stop())
+        self.write("a.txt", "someone else\n")
+        self.assertIsNone(self.stop())  # 紀錄已刪，之後的改動算別人的
+
+    def test_committed_removal_of_tracked_file_counts(self):
+        self.edited("a.txt")
+        git(self.repo, "rm", "-q", "-f", "a.txt")
+        commit_all(self.repo)
+        self.assertIsNone(self.stop())
+
+    def test_other_session_and_missing_session_id_are_independent(self):
+        self.edited("a.txt", session="s1")
+        self.assertIsNone(self.stop(session="s2"))
+        done = hook("claude", {"hook_event_name": "Stop", "cwd": self.repo})
+        self.assertEqual((done.returncode, json.loads(done.stdout)), (0, {}))
+        self.assertIn("a.txt", self.stop(session="s1"))
+
+    def test_records_stay_out_of_the_work_tree_and_outside_files_are_ignored(self):
+        outside = tempfile.mkdtemp(prefix="collab-out-")
+        self.addCleanup(shutil.rmtree, outside, True)
+        path = os.path.join(outside, "x.txt")
+        open(path, "w").write("x")
+        done = hook("claude", {"hook_event_name": "PostToolUse", "cwd": self.repo, "session_id": "s1",
+                               "tool_name": "Write", "tool_input": {"file_path": path}})
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.edited("a.txt")
+        status = git(self.repo, "status", "--porcelain", "--untracked-files=all")
+        self.assertEqual(status.strip(), "M a.txt")
+        self.assertTrue(os.path.isdir(os.path.join(self.repo, ".git", "collab-close-round")))
+        self.assertEqual(self.stop().count("x.txt"), 0)
+
+    def test_not_a_git_repo_never_blocks_and_never_exits_2(self):
+        d = tempfile.mkdtemp(prefix="collab-nogit-")
+        self.addCleanup(shutil.rmtree, d, True)
+        for event in ("PostToolUse", "Stop"):
+            done = hook("claude", {"hook_event_name": event, "cwd": d, "session_id": "s1",
+                                   "tool_name": "Write", "tool_input": {"file_path": os.path.join(d, "x")}})
+            self.assertNotEqual(done.returncode, 2, event)
+            self.assertNotIn("block", done.stdout, event)
 
 
 class Merge(unittest.TestCase):
@@ -446,26 +657,32 @@ class Merge(unittest.TestCase):
         cj, xj = json.load(open(c)), json.load(open(x))
         self.assertNotIn("additionalContextLimit", json.dumps(cj))
         self.assertEqual(xj["hooks"]["SessionStart"][0]["hooks"][0]["additionalContextLimit"], 6000)
-        # Claude 已由 CLAUDE.md 載入 STATE.md，只裝 PreToolUse；Codex 兩個都裝
-        self.assertEqual(sorted(cj["hooks"]), ["PreToolUse"])
-        self.assertEqual(sorted(xj["hooks"]), ["PreToolUse", "SessionStart"])
+        # Claude 已由 CLAUDE.md 載入 STATE.md，不裝 SessionStart；Codex 四個都裝
+        self.assertEqual(sorted(cj["hooks"]), ["PostToolUse", "PreToolUse", "Stop"])
+        self.assertEqual(sorted(xj["hooks"]), ["PostToolUse", "PreToolUse", "SessionStart", "Stop"])
+        self.assertEqual(xj["hooks"]["PostToolUse"][0]["matcher"], "apply_patch")
+        self.assertIn("NotebookEdit", cj["hooks"]["PostToolUse"][0]["matcher"])
         for doc in (cj, xj):
             for groups in doc["hooks"].values():
                 for g in groups:
                     for h in g["hooks"]:
                         self.assertEqual(h["type"], "command")
 
-    def test_only_touches_our_two_events_and_drops_emptied_keys(self):
+    def test_only_touches_our_events_and_drops_emptied_keys(self):
         t = os.path.join(self.dir, "s.json")
         ours = "sh -c 'x tools/hooks/collab_hook.py --agent claude'"
-        user_stop = {"hooks": [{"type": "command", "command": "python3 tools/hooks/collab_hook.py --mine"}]}
-        original = {"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": ours}]}], "Stop": [user_stop], "PostToolUse": []}}
+        user_note = {"hooks": [{"type": "command", "command": "python3 tools/hooks/collab_hook.py --mine"}]}
+        user_stop = {"hooks": [{"type": "command", "command": "echo mine"}]}
+        original = {"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": ours}]}],
+                              "Notification": [user_note], "Stop": [user_stop], "UserPromptSubmit": []}}
         json.dump(original, open(t, "w"))
         self.merge(t, "claude", "apply")
         data = json.load(open(t))["hooks"]
         self.assertNotIn("SessionStart", data)  # 舊的 SessionStart 是我們的，Claude 不再裝，移除後刪鍵
-        self.assertEqual(data["Stop"], [user_stop])  # 使用者自己的 Stop 即使命令含相同字串也不動
-        self.assertEqual(data["PostToolUse"], [])  # 使用者原有的空陣列不動
+        self.assertEqual(data["Notification"], [user_note])  # 不是我們的事件，命令含相同字串也不動
+        self.assertEqual(data["Stop"][0], user_stop)  # 使用者自己的 Stop 保留，我們的接在後面
+        self.assertEqual(len(data["Stop"]), 2)
+        self.assertEqual(data["UserPromptSubmit"], [])  # 使用者原有的空陣列不動
 
     def test_invalid_json_and_bad_structure_exit_3_without_writing(self):
         t = os.path.join(self.dir, "bad.json")
@@ -593,12 +810,40 @@ class InstallWithHooks(unittest.TestCase):
                 out.append((os.path.relpath(p, root), open(p, "rb").read()))
         return sorted(out)
 
-    def test_default_install_touches_no_hooks(self):
-        done = self.install()
+    def test_no_hooks_flag_touches_no_hooks(self):
+        done = self.install("--no-hooks")
         self.assertEqual(done.returncode, 0, done.stderr)
         for rel in (".claude", ".codex", "tools/hooks"):
             self.assertFalse(os.path.exists(os.path.join(self.repo, rel)), rel)
         self.assertFalse(os.path.exists(os.path.join(self.repo, ".git", "hooks", "pre-commit")))
+        self.assertIn("未安裝 hook", done.stdout)
+
+    def test_default_install_installs_hooks_and_lists_them(self):
+        done = self.install()
+        self.assertEqual(done.returncode, 0, done.stderr)
+        for rel in ("tools/hooks/collab_hook.py", ".claude/settings.json", ".codex/hooks.json", ".git/hooks/pre-commit"):
+            self.assertTrue(os.path.isfile(os.path.join(self.repo, rel)), rel)
+        report = done.stdout.split("== 安裝的 hook", 1)[1]
+        for line in (".claude/settings.json（claude）", ".codex/hooks.json（codex）",
+                     "PreToolUse（matcher: Bash|Edit|Write|MultiEdit|Read）", "PreToolUse（matcher: Bash|apply_patch）",
+                     "SessionStart（matcher: startup|resume|clear|compact）", "git pre-commit"):
+            self.assertIn(line, report)
+        self.assertNotIn("Stop（matcher", report)  # Stop 不限工具，不印 matcher
+        self.assertNotIn("\r", report)
+
+    def test_every_installed_event_has_a_purpose(self):
+        sys.path.insert(0, os.path.dirname(MERGE))
+        try:
+            import merge_hooks
+        finally:
+            sys.path.pop(0)
+        for agent in ("claude", "codex"):
+            self.assertLessEqual(set(merge_hooks.desired(agent, False)), set(merge_hooks.PURPOSE), agent)
+            done = run([sys.executable, MERGE, "--agent", agent, "--describe"])
+            self.assertEqual(done.returncode, 0, done.stderr)
+            rows = [r.split("\t") for r in done.stdout.splitlines() if r.strip()]
+            self.assertEqual(len(rows), sum(len(g) for g in merge_hooks.desired(agent, False).values()), agent)
+            self.assertTrue(all(len(r) == 3 and all(r) for r in rows), rows)
 
     def test_with_hooks_installs_everything_and_is_idempotent(self):
         done = self.install("--with-hooks")
@@ -630,14 +875,17 @@ class InstallWithHooks(unittest.TestCase):
             pre = hooks["PreToolUse"][0]["hooks"][0]["command"]
             done = run(["sh", "-c", pre], stdin=json.dumps(bash_payload(self.repo, "git push --force origin x")), cwd=self.repo, env=env)
             self.assertIsNotNone(decision(done)[1], agent)
+            stop = hooks["Stop"][0]["hooks"][0]["command"]
+            done = run(["sh", "-c", stop], stdin=json.dumps({"hook_event_name": "Stop", "cwd": self.repo, "session_id": agent}), cwd=self.repo, env=env)
+            self.assertEqual((done.returncode, json.loads(done.stdout)), (0, {}), (agent, done.stderr))
 
     def test_allow_push_main_flag_reaches_both_configs(self):
         self.install("--with-hooks", "--allow-push-main")
         for rel in (".claude/settings.json", ".codex/hooks.json"):
             self.assertIn("--allow-push-main", open(os.path.join(self.repo, rel), encoding="utf-8").read())
 
-    def test_allow_flag_without_with_hooks_is_rejected(self):
-        done = self.install("--allow-push-main")
+    def test_allow_flag_with_no_hooks_is_rejected(self):
+        done = self.install("--no-hooks", "--allow-push-main")
         self.assertEqual(done.returncode, 2)
         self.assertEqual(self.snapshot(), [])
 
@@ -698,10 +946,13 @@ class InstallWithHooks(unittest.TestCase):
     def test_non_git_project_aborts_without_writing(self):
         d = tempfile.mkdtemp(prefix="collab-nogit-")
         self.addCleanup(shutil.rmtree, d, True)
-        done = self.install("--with-hooks", repo=d)
-        self.assertEqual(done.returncode, 3)
-        self.assertIn("git", done.stderr)
-        self.assertEqual(self.snapshot(d), [])
+        for flags in (("--with-hooks",), ()):  # 預設就裝 hook，所以不加參數也一樣擋
+            done = self.install(*flags, repo=d)
+            self.assertEqual(done.returncode, 3, flags)
+            self.assertIn("git", done.stderr)
+            self.assertIn("--no-hooks", done.stderr)
+            self.assertEqual(self.snapshot(d), [])
+        self.assertEqual(self.install("--no-hooks", repo=d).returncode, 0)
 
     def test_subdirectory_of_a_git_repo_aborts_without_writing(self):
         sub = os.path.join(self.repo, "app")
@@ -711,8 +962,8 @@ class InstallWithHooks(unittest.TestCase):
         self.assertIn("頂層", done.stderr)
         self.assertEqual(self.snapshot(sub), [])
         self.assertFalse(os.path.exists(os.path.join(self.repo, ".git", "hooks", "pre-commit")))
-        # 不加 --with-hooks 時，子目錄照常可以安裝
-        self.assertEqual(self.install(repo=sub).returncode, 0)
+        # 加 --no-hooks 時，子目錄照常可以安裝
+        self.assertEqual(self.install("--no-hooks", repo=sub).returncode, 0)
 
     def test_hooks_path_that_is_a_file_aborts_before_writing(self):
         open(os.path.join(self.repo, "hookfile"), "w").write("x")
@@ -752,7 +1003,7 @@ class InstallWithHooks(unittest.TestCase):
 class DocsMentionCodexOnlyInHookSections(unittest.TestCase):
     """README 與 SKILL.md 只有選用 hook 的章節可以提 Codex；其餘章節保持 agent 中性。"""
 
-    HOOK_HEADINGS = ("## 選用的 hook", "## 步驟 5")
+    HOOK_HEADINGS = ("## hook", "## 步驟 5")
 
     def test_codex_only_in_hook_sections(self):
         for rel in ("README.md", os.path.join("skills", "collab-kit-init", "SKILL.md")):

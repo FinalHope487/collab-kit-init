@@ -2,7 +2,7 @@
 
 ## 測試指令
 
-用 `docs/project-rules.md` 裡的專案指令。記下實際執行的指令與它的輸出。量到的測試數量寫進 commit message。
+用 `docs/project-rules.md` 裡的專案指令。紀錄照 `docs/procedures/verification.md`〈驗證原則與執行〉及 `docs/procedures/close-round.md`〈commit〉。
 
 ## 測試分層
 
@@ -14,4 +14,4 @@
 
 ## push 之前
 
-跑受這次改動影響的測試。改到共用核心程式碼時，跑受影響範圍的整套。改動需要跑整個專案的全套時，寫出理由。證據必須對應最終的原始碼狀態。必要的失敗在 push 前解決。記下指令、結果、花費時間，以及任何該跑而沒跑的檢查。
+測試範圍照 `docs/procedures/verification.md`〈驗證原則與執行〉；改到共用核心程式碼時，跑受影響範圍的整套。改動需要跑整個專案的全套時，寫出理由。證據必須對應最終的原始碼狀態。必要的失敗在 push 前解決。記下指令、結果、花費時間，以及任何該跑而沒跑的檢查。

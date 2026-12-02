@@ -27,7 +27,7 @@ disable-model-invocation: true
 | `assets/DECISIONS.md` | 決策表的模板：一個決定一行 |
 | `assets/spec.md`、`assets/plans-README.md` | `docs/spec.md` 與 `docs/plans/README.md` 的模板 |
 | `assets/project-rules.md`、`assets/testing.md`、`assets/cold-review.md` | 專案自己填值的模板 |
-| `assets/hooks/` | 選用的 hook（`--with-hooks` 才安裝）：`collab_hook.py` 共用核心、`collab_adapters.py` 兩個 agent 的輸入差異、`doc_check.py` 與 `pre-commit` 文件檢查 |
+| `assets/hooks/` | hook（預設安裝，`--no-hooks` 不裝）：`collab_hook.py` 共用核心、`collab_adapters.py` 兩個 agent 的輸入差異、`doc_check.py` 與 `pre-commit` 文件檢查 |
 | `scripts/merge_hooks.py` | 把 hook 設定冪等合併進各 agent 的設定檔（見步驟 5） |
 | `assets/environment.md` | 腳本不建；專案需要記外部事實時手動複製成 `docs/environment.md` |
 
@@ -36,9 +36,10 @@ disable-model-invocation: true
 ## 步驟 1：跑腳本
 
 ```bash
-bash <本 skill 目錄>/scripts/install.sh --project <專案根目錄> [--backup-dir <專案外的目錄>] [--dry-run]
+bash <本 skill 目錄>/scripts/install.sh --project <專案根目錄> [--backup-dir <專案外的目錄>] [--no-hooks] [--dry-run]
 ```
 
+- 預設同時安裝 hook 與 git `pre-commit`（見步驟 5），`--project` 必須是 git 專案的頂層目錄。不是 git 專案、或 user 不要 hook 時加 `--no-hooks`
 - 規則一律寫進 `AGENTS.md`，內容不同時舊檔留成 `AGENTS.md.bak`
 - 預檢：`CLAUDE.md` 或 `AGENTS.md` 是 symlink、兩者是同一個檔（硬連結）、任何要寫的檔是目錄或斷掉的 symlink、任何要寫的路徑經過 symlink 目錄（如 `docs`、`tools/hooks`、`.claude`）、`docs/procedures/` 的檔、`.collab-kit-version` 或 `.collab-kit-manifest` 是 symlink 時，腳本中止（結束碼 3），不寫任何東西（含 `--dry-run`）。把問題清單轉給 user 處理。`.bak` 已存在時不覆蓋，改用 `.bak.1`、`.bak.2`
 - `CLAUDE.md` 不存在：新建成 `@AGENTS.md` 與 `@STATE.md` 兩行
@@ -88,19 +89,20 @@ bash <本 skill 目錄>/scripts/install.sh --project <專案根目錄> [--backup
 
 更新 kit 後，若專案既有 `docs/cold-review.md` 與新版收尾程序的審查收尾條件不一致，列出具體差異與建議修改，由 user 決定是否同步。保留專案自行設定的審查工具、額度與授權，不整份覆寫。
 
-## 步驟 5：選用的 hook（只在 user 要求時）
+## 步驟 5：hook（預設安裝）
 
-預設安裝不碰 hook。裝 hook 會改專案的 `.claude/settings.json`、`.codex/hooks.json` 與 git 的 `pre-commit`，**user 沒有明確要求就不要加 `--with-hooks`**。
+`install.sh` 預設就裝 hook，會改專案的 `.claude/settings.json`、`.codex/hooks.json` 與 git 的 `pre-commit`。user 不要 hook、或專案不是 git 專案時加 `--no-hooks`。`--with-hooks` 是舊參數，現在等同預設。
 
 ```bash
-bash <本 skill 目錄>/scripts/install.sh --project <專案根目錄> --with-hooks [--allow-push-main] [--dry-run]
+bash <本 skill 目錄>/scripts/install.sh --project <專案根目錄> [--allow-push-main | --no-hooks] [--dry-run]
 ```
 
 - 安裝內容：`tools/hooks/`（共用核心、兩個 agent 的差異轉接、文件檢查）；兩份設定的 hooks 區塊（冪等合併，舊檔留 `.bak` 或備份到 `--backup-dir`，其他設定不動）；git `pre-commit`（已有別人的 hook 就不覆蓋）
-- hook 做什麼：`SessionStart` 把 `STATE.md` 注入上下文（只裝給 Codex，Claude 已由 `CLAUDE.md` 載入）；`PreToolUse` 的 Bash 只擋 push 到 `main`／預設分支與 force push；檔案工具擋改 `AGENTS.md`、`docs/procedures/*.md`、`docs/spec.md` 與碰 `.env`、金鑰憑證檔（Bash 讀 `.env`、改受保護檔不擋）；`pre-commit` 檢查 Markdown 不超過 32 KiB、`STATE.md` 不超過 6 KiB、`CLAUDE.md` 有匯入（擋 commit），文件引用的路徑不存在只警告
-- 專案已在 `docs/project-rules.md` 明寫放行 push `main` 時加 `--allow-push-main`（force push 與檔案工具的保護仍擋）。這是 user 在安裝時的明示決定，不要自己判斷
-- 被擋時 hook 一律回 deny（Codex 不支援 ask），理由要 agent 用內建問答工具問 user，由 user 自己執行。改 `docs/spec.md` 被擋時，agent 改寫 `docs/spec.proposed.md` 並在 `QUESTIONS.md` 開一題，由 user 自己套用
+- hook 做什麼：`SessionStart` 把 `STATE.md` 注入上下文（只裝給 Codex，Claude 已由 `CLAUDE.md` 載入）；`PreToolUse` 的 Bash 只擋 push 到 `main`／預設分支與 force push；檔案工具擋改 `docs/spec.md` 與碰 `.env`、金鑰憑證檔（Bash 讀 `.env`、改受保護檔不擋）；改 `AGENTS.md` 或 `docs/procedures/*.md` 分兩步（同一 session、同一組檔案計次）：第 1 次先擋，要 agent 想想有沒有更適合的位置（`docs/project-rules.md`、`STATE.md`、`DECISIONS.md`，或寫進 `QUESTIONS.md` 提議回提 kit）；第 2 次起 Claude 回 `ask` 由 user 在權限提示決定，Codex 不支援 `ask`，第 2 次仍擋並要 agent 用內建問答工具問 user，user 同意後第 3 次放行。兩次的理由都寫明：user 沒回答時，把預計改什麼、改到哪個檔寫進 `ROADMAP.md`〈待辦項目〉，這一輪不再動任何文檔。`docs/spec.md` 不走兩步，一律擋；`PostToolUse` 記下檔案工具改過的檔，`Stop` 在還有沒 commit 的改動時擋一次結束回合，提醒照 `docs/procedures/close-round.md` 收尾；`pre-commit` 檢查 Markdown 不超過 32 KiB、`STATE.md` 不超過 6 KiB、`CLAUDE.md` 有匯入（擋 commit），文件引用的路徑不存在只警告
+- 專案已在 `docs/project-rules.md` 明寫放行 push `main` 時加 `--allow-push-main`（不能和 `--no-hooks` 併用）（force push 與檔案工具的保護仍擋）。這是 user 在安裝時的明示決定，不要自己判斷
+- 被擋時 hook 一律回 deny（Codex 不支援 ask；唯一例外是 Claude 第 2 次起改 `AGENTS.md`、`docs/procedures/*.md` 回 ask），理由要 agent 用內建問答工具問 user，由 user 自己執行。改 `docs/spec.md` 被擋時，agent 改寫 `docs/spec.proposed.md` 並在 `QUESTIONS.md` 開一題，由 user 自己套用
 - 預檢（`--project` 不是 git 頂層目錄、symlink、硬連結、目錄、斷掉的 symlink、git hooks 目錄不是目錄、既有設定檔不是可合併的 JSON）有問題時中止，結束碼 3，不寫任何東西
+- **裝完把回報的〈安裝的 hook〉段原樣列給 user**：每個 hook 的事件、matcher、作用與所在設定檔，加上 git `pre-commit`；用了 `--no-hooks` 時回報寫「未安裝 hook」，也照實告訴 user
 - 裝完告訴 user：Codex 要開 `/hooks` 核准這些 hook 才會執行（專案未受信任、hook 定義變動、`codex exec` 非互動、管理員關閉時會靜默失效，見 README〈Codex 端：裝了不一定生效〉）；Claude Code 要接受專案信任對話框。hook 只是護欄，兩邊逾時或出錯時工具都會照常執行；Codex 端行為未經實機驗證。
 
 ## 完成後回報
@@ -112,3 +114,4 @@ bash <本 skill 目錄>/scripts/install.sh --project <專案根目錄> --with-ho
 - 步驟 2、3 各項填了什麼，有沒有開成 `QUESTIONS.md` 的題
 - 步驟 4：哪些行搬到哪、哪些授權行沒搬、`git diff docs/procedures/` 找回了什麼、`.bak` 可以刪
 - **建立或修改的檔案裡，有哪些命中 `.gitignore`**
+- 回報〈安裝的 hook〉段原樣列給 user（裝了哪些 hook、在哪個設定檔；`--no-hooks` 時是「未安裝 hook」）
