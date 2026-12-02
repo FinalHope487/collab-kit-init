@@ -2,6 +2,8 @@
 # install.sh 的驗收：對暫存目錄真跑腳本，斷言建出的檔案與內容。
 # 用法: bash tests/test_install.sh
 set -uo pipefail
+# Git Bash 的 ln -s 預設會改成複製檔案；要求建真 symlink，建不出來就讓 ln 失敗，而不是悄悄測到複本。
+export MSYS="${MSYS:+$MSYS }winsymlinks:nativestrict"
 
 KIT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 INSTALL="$KIT/skills/collab-kit-init/scripts/install.sh"

@@ -661,7 +661,10 @@ class Merge(unittest.TestCase):
         self._symlink_or_skip(gone, t + ".bak")
         self.merge(t, "claude", "apply")
         self.assertFalse(os.path.exists(gone))  # 沒有寫穿到連結目標
-        self.assertEqual(os.readlink(t + ".bak"), gone)
+        link = os.readlink(t + ".bak")
+        if link.startswith("\\\\?\\"):  # Windows 對絕對路徑目標回傳 \\?\ 前綴
+            link = link[4:]
+        self.assertEqual(link, gone)
         self.assertEqual(json.load(open(t + ".bak.1")), {"x": 1})
 
     def test_merged_file_keeps_original_permissions(self):
