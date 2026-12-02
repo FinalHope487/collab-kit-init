@@ -24,7 +24,24 @@ INSTALL = os.path.join(SKILL, "scripts", "install.sh")
 DOC_CHECK = os.path.join(HOOKS, "doc_check.py")
 
 
+def git_shell(name):
+    """Windows 上從 Python 呼叫 bash／sh 會先找到 System32 的 WSL bash.exe（系統目錄排在 PATH 前），
+    所以改用 git 自己所在的 Git for Windows；其他平台照 PATH。"""
+    if os.name != "nt":
+        return name
+    done = subprocess.run(["git", "--exec-path"], capture_output=True, text=True, encoding="utf-8")
+    root = os.path.normpath(os.path.join(done.stdout.strip(), "..", "..", ".."))  # <Git>/mingw64/libexec/git-core
+    path = os.path.join(root, "bin", name + ".exe")
+    return path if os.path.isfile(path) else name
+
+
+# 測試從 Python 起子程序時用這些實體路徑：Windows 的 python3 可能是 Microsoft Store 佔位程式（exit 9009），
+# bash／sh 可能落到 WSL。被測的 hook 設定（sh -c '... python3 ...'）本身不受影響，照原樣測。
+PROGRAMS = {"python3": sys.executable, "bash": git_shell("bash"), "sh": git_shell("sh")}
+
+
 def run(cmd, stdin=None, cwd=None, env=None):
+    cmd = [PROGRAMS.get(cmd[0], cmd[0])] + list(cmd[1:])
     return subprocess.run(
         cmd, input=stdin, capture_output=True, text=True, cwd=cwd, env=env,
         encoding="utf-8", errors="replace",
