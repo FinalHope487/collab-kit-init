@@ -30,7 +30,7 @@ usage() {
                     git 的 pre-commit（已有別人的 hook 就不覆蓋）。裝了哪些 hook 會列在報告〈安裝的 hook〉
   --no-hooks      不裝 hook 與 pre-commit（非 git 專案、或 user 不要 hook 時用）
   --with-hooks    舊參數，現在等同預設，保留相容
-  --allow-push-main  專案已明寫放行 push main 時，hook 不擋 push main（force push 與密鑰檔仍擋）；
+  --allow-push-main  專案已明寫放行 push main / master 時，hook 不擋 push main / master（force push 與密鑰檔仍擋）；
                     不能和 --no-hooks 併用
 
 規則檔：一律寫進 AGENTS.md（內容不同時舊檔留成 AGENTS.md.bak；.bak 已存在就依序用 .bak.1、.bak.2，不覆蓋）。
@@ -541,7 +541,7 @@ if [ "$WITH_HOOKS" -eq 1 ]; then
       echo "    - $ev${mt:+（matcher: $mt）}：$why"
     done < <(python3 "$MERGE_HOOKS" --agent "${spec##*:}" --describe)
   done
-  if [ "$ALLOW_PUSH_MAIN" -eq 1 ]; then echo "  --allow-push-main：PreToolUse 不擋 push main／預設分支（force push 仍擋）"; fi
+  if [ "$ALLOW_PUSH_MAIN" -eq 1 ]; then echo "  --allow-push-main：PreToolUse 不擋 push main / master／預設分支（force push 仍擋）"; fi
   echo "  git pre-commit：Markdown 不超過 32 KiB、STATE.md 不超過 6 KiB、CLAUDE.md 有匯入（擋 commit）；文件引用的路徑不存在只警告（已有別人的 pre-commit 時見上方〈檔案〉的「略過」）"
   echo "  hook 腳本：tools/hooks/collab_hook.py、tools/hooks/collab_adapters.py、tools/hooks/doc_check.py"
 else

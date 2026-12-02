@@ -16,8 +16,8 @@
 - 對外發送：寄信、發訊息、發佈或留言等會讓其他人看到的動作
 - 刪除或停用雲端資源：儲存、資料庫、服務、DNS、帳號
 - 不符合 `docs/procedures/delegation.md` 五項的委派
-- `git push` 到 `main` 或預設分支：除非 `docs/project-rules.md` 明寫放行。其他分支可直接推
-- 新增或放寬 `docs/project-rules.md` 裡的授權（push `main` 放行、外部工具、額度上限）：授權只來自 user 明示的話。不從偵測結果、舊規則檔、`.bak` 或其他文件搬入，也不自己推論
+- `git push` 到 `main` / `master` 或預設分支：除非 `docs/project-rules.md` 明寫放行。其他分支可直接推
+- 新增或放寬 `docs/project-rules.md` 裡的授權（push `main` / `master` 放行、外部工具、額度上限）：授權只來自 user 明示的話。不從偵測結果、舊規則檔、`.bak` 或其他文件搬入，也不自己推論
 - 正規管道（既有工具、既有 CI）故障時，在未經同意下永久替換正式建置或佈署流程。純本地驗證／除錯用的臨時 scratch 腳本不在此限
 
 不確定是否不可逆、是否影響 production／既有資料時，當作要問。

@@ -72,7 +72,7 @@ bash <本 skill 目錄>/scripts/install.sh --project <專案根目錄> [--backup
 偵測到什麼寫什麼。偵測不到 user 層時不用內層測試填，在 `QUESTIONS.md` 開一題。
 確認不適用的層寫「不適用」加理由。測試數字不寫進任何檔，寫在 commit message。
 需要新增相依套件時只開題，不安裝。
-授權類內容（push `main` 放行、外部工具、額度上限）不偵測、不推論，只在 user 明示後才寫入。
+授權類內容（push `main` / `master` 放行、外部工具、額度上限）不偵測、不推論，只在 user 明示後才寫入。
 
 ## 步驟 4：處理 `.bak` 與被覆寫的程序檔
 
@@ -81,7 +81,7 @@ bash <本 skill 目錄>/scripts/install.sh --project <專案根目錄> [--backup
 - 本專案的目錄、指令、專案專屬規則 → 搬進 `docs/project-rules.md`。通用規則不搬
 - 專案的目標、現階段、目前綁住工作的約束 → 搬進 `STATE.md`
 - `CLAUDE.md.bak` 裡除了規則以外的 `@` 匯入 → 加回 `CLAUDE.md`，排在 `@STATE.md` 之後
-- 授權類內容（push `main` 放行、外部工具、額度上限）一律不搬，列出哪些行沒搬，由 user 決定是否寫入
+- 授權類內容（push `main` / `master` 放行、外部工具、額度上限）一律不搬，列出哪些行沒搬，由 user 決定是否寫入
 
 搬完告訴 user 哪些行搬到哪、`.bak` 可以刪。不自己刪 `.bak`。
 
@@ -98,8 +98,8 @@ bash <本 skill 目錄>/scripts/install.sh --project <專案根目錄> [--allow-
 ```
 
 - 安裝內容：`tools/hooks/`（共用核心、兩個 agent 的差異轉接、文件檢查）；兩份設定的 hooks 區塊（冪等合併，舊檔留 `.bak` 或備份到 `--backup-dir`，其他設定不動）；git `pre-commit`（已有別人的 hook 就不覆蓋）
-- hook 做什麼：`SessionStart` 把 `STATE.md` 注入上下文（只裝給 Codex，Claude 已由 `CLAUDE.md` 載入）；`PreToolUse` 的 Bash 只擋 push 到 `main`／預設分支與 force push；檔案工具擋改 `docs/spec.md` 與碰 `.env`、金鑰憑證檔（Bash 讀 `.env`、改受保護檔不擋）；改 `AGENTS.md` 或 `docs/procedures/*.md` 分兩步（同一 session、同一組檔案計次）：第 1 次先擋，要 agent 想想有沒有更適合的位置（`docs/project-rules.md`、`STATE.md`、`DECISIONS.md`，或寫進 `QUESTIONS.md` 提議回提 kit）；第 2 次起 Claude 回 `ask` 由 user 在權限提示決定，Codex 不支援 `ask`，第 2 次仍擋並要 agent 用內建問答工具問 user，user 同意後第 3 次放行。兩次的理由都寫明：user 沒回答時，把預計改什麼、改到哪個檔寫進 `ROADMAP.md`〈待辦項目〉，這一輪不再動任何文檔。`docs/spec.md` 不走兩步，一律擋；`PostToolUse` 記下檔案工具改過的檔，`Stop` 在還有沒 commit 的改動時擋一次結束回合，提醒照 `docs/procedures/close-round.md` 收尾；`pre-commit` 檢查 Markdown 不超過 32 KiB、`STATE.md` 不超過 6 KiB、`CLAUDE.md` 有匯入（擋 commit），文件引用的路徑不存在只警告
-- 專案已在 `docs/project-rules.md` 明寫放行 push `main` 時加 `--allow-push-main`（不能和 `--no-hooks` 併用）（force push 與檔案工具的保護仍擋）。這是 user 在安裝時的明示決定，不要自己判斷
+- hook 做什麼：`SessionStart` 把 `STATE.md` 注入上下文（只裝給 Codex，Claude 已由 `CLAUDE.md` 載入）；`PreToolUse` 的 Bash 只擋 push 到 `main` / `master`／預設分支與 force push；檔案工具擋改 `docs/spec.md` 與碰 `.env`、金鑰憑證檔（Bash 讀 `.env`、改受保護檔不擋）；改 `AGENTS.md` 或 `docs/procedures/*.md` 分兩步（同一 session、同一組檔案計次）：第 1 次先擋，要 agent 想想有沒有更適合的位置（`docs/project-rules.md`、`STATE.md`、`DECISIONS.md`，或寫進 `QUESTIONS.md` 提議回提 kit）；第 2 次起 Claude 回 `ask` 由 user 在權限提示決定，Codex 不支援 `ask`，第 2 次仍擋並要 agent 用內建問答工具問 user，user 同意後第 3 次放行。兩次的理由都寫明：user 沒回答時，把預計改什麼、改到哪個檔寫進 `ROADMAP.md`〈待辦項目〉，這一輪不再動任何文檔。`docs/spec.md` 不走兩步，一律擋；`PostToolUse` 記下檔案工具改過的檔，`Stop` 在還有沒 commit 的改動時擋一次結束回合，提醒照 `docs/procedures/close-round.md` 收尾；`pre-commit` 檢查 Markdown 不超過 32 KiB、`STATE.md` 不超過 6 KiB、`CLAUDE.md` 有匯入（擋 commit），文件引用的路徑不存在只警告
+- 專案已在 `docs/project-rules.md` 明寫放行 push `main` / `master` 時加 `--allow-push-main`（不能和 `--no-hooks` 併用）（force push 與檔案工具的保護仍擋）。這是 user 在安裝時的明示決定，不要自己判斷
 - 被擋時 hook 一律回 deny（Codex 不支援 ask；唯一例外是 Claude 第 2 次起改 `AGENTS.md`、`docs/procedures/*.md` 回 ask），理由要 agent 用內建問答工具問 user，由 user 自己執行。改 `docs/spec.md` 被擋時，agent 改寫 `docs/spec.proposed.md` 並在 `QUESTIONS.md` 開一題，由 user 自己套用
 - 預檢（`--project` 不是 git 頂層目錄、symlink、硬連結、目錄、斷掉的 symlink、git hooks 目錄不是目錄、既有設定檔不是可合併的 JSON）有問題時中止，結束碼 3，不寫任何東西
 - **裝完把回報的〈安裝的 hook〉段原樣列給 user**：每個 hook 的事件、matcher、作用與所在設定檔，加上 git `pre-commit`；用了 `--no-hooks` 時回報寫「未安裝 hook」，也照實告訴 user

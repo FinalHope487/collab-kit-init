@@ -13,7 +13,7 @@
   Stop          本 session 用檔案工具改過、還沒 commit 的檔還在，就擋一次結束回合，提醒照
                 docs/procedures/close-round.md 收尾。只提醒，不 commit、不 push。
                 stop_hook_active（已續跑過一次）或 background_tasks（只是暫停等背景工作）時不擋
-  PreToolUse    - Bash：只擋 git push 到 main／預設分支（--allow-push-main 時略過）與 force push
+  PreToolUse    - Bash：只擋 git push 到 main / master／預設分支（--allow-push-main 時略過）與 force push
                 - 檔案工具（Claude 的 Edit／Write／Read、Codex 的 apply_patch）：
                   擋改 docs/spec.md，以及碰 .env 與金鑰、憑證類檔案
                 - 規則檔（AGENTS.md、docs/procedures/*.md）分兩步，同一 session、同一組檔各自計數：
@@ -60,7 +60,7 @@ REMINDER = (
 )
 
 REASON_PUSH_MAIN = (
-    "需 user 同意：push 到 main 或預設分支（規則檔〈必須先問 user〉）。"
+    "需 user 同意：push 到 main / master 或預設分支（規則檔〈必須先問 user〉）。"
     "請用內建問答工具向 user 確認；user 同意後，由 user 自己執行這條指令。"
 )
 REASON_FORCE = (
