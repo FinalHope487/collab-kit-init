@@ -46,7 +46,7 @@ bash <本 skill 目錄>/scripts/install.sh --project <專案根目錄> [--backup
 - `CLAUDE.md` 已有單獨一行 `@<路徑>` 匯入：保留原內容，只補缺的 `@AGENTS.md`、`@STATE.md`。原本匯入的其他檔不動；其中若有舊版規則全文，回報會提醒手動移除
 - `CLAUDE.md` 沒有任何 `@` 匯入（規則直接寫在裡面）：換成兩行匯入，舊檔留成 `CLAUDE.md.bak`
 - `.collab-kit-version` 是規則全文加程序檔的內容雜湊。腳本回報印出舊值與新值
-- `--backup-dir <目錄>`：所有舊檔（規則檔、`CLAUDE.md`、hook 設定、自己裝的 `pre-commit`）改備份到 `<目錄>/<專案相對路徑>`，專案內不留 `.bak`；同名已存在就用 `.1`、`.2`，並在 `<目錄>/index.md` 記一行。目錄必須在專案外、不可含 `.` 或 `..` 路徑段、不可經過 symlink 或一般檔（已存在的目錄裡，`.claude`、`.codex`、`git-hooks`、`index.md` 也不可是 symlink），否則預檢中止。Windows 路徑（`D:\...`）會先轉成 POSIX 形式。user 指定備份位置時才加
+- `--backup-dir <目錄>`：所有舊檔（規則檔、`CLAUDE.md`、hook 設定、自己裝的 `pre-commit`）改備份到 `<目錄>/<專案相對路徑>`，專案內不留 `.bak`；同名已存在就用 `.1`、`.2`，並在 `<目錄>/index.md` 記一行。目錄必須在專案外、不可含 `.` 或 `..` 路徑段、不可經過 symlink 或一般檔（已存在的目錄裡，各 agent 的 hook 設定目錄、`git-hooks`、`index.md` 也不可是 symlink；清單見〈hook〉），否則預檢中止。Windows 路徑（`D:\...`）會先轉成 POSIX 形式。user 指定備份位置時才加
 - `.collab-kit-manifest` 列出 kit 擁有的檔與內容雜湊，不算進版本戳。舊清單裡有、kit 已不再出貨的檔，回報會列成「孤兒」並分「內容未改」「專案已改」。腳本不刪孤兒；把清單轉給 user，搬移或刪除由 user 逐檔決定
 - `--dry-run` 只印出會做什麼（含會備份到哪、有哪些孤兒），不建備份目錄、不寫清單
 
