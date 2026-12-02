@@ -37,7 +37,10 @@ class CheckError(Exception):
 
 
 def git(args, text=True):
-    done = subprocess.run(["git"] + args, capture_output=True, text=text)
+    # git 輸出一律是 UTF-8；不指定的話 Windows 會用 ANSI 碼頁（如 cp950）解碼，中文路徑就崩
+    enc = "utf-8" if text else None
+    done = subprocess.run(["git"] + args, capture_output=True, text=text,
+                          encoding=enc, errors="replace" if text else None)
     if done.returncode != 0:
         err = done.stderr if text else done.stderr.decode("utf-8", "replace")
         raise CheckError("git %s 失敗：%s" % (" ".join(args), err.strip()))

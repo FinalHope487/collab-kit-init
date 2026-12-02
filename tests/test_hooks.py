@@ -26,7 +26,8 @@ DOC_CHECK = os.path.join(HOOKS, "doc_check.py")
 
 def run(cmd, stdin=None, cwd=None, env=None):
     return subprocess.run(
-        cmd, input=stdin, capture_output=True, text=True, cwd=cwd, env=env
+        cmd, input=stdin, capture_output=True, text=True, cwd=cwd, env=env,
+        encoding="utf-8", errors="replace",
     )
 
 
@@ -418,6 +419,18 @@ class CoreHook(unittest.TestCase):
         _, reason = decision(hook("claude", bash_payload(d, "git push origin dev")))
         self.assertIsNone(reason)
 
+    def test_unicode_repo_path_without_utf8_mode(self):
+        # Windows 沒開 UTF-8 模式時，text=True 會用 ANSI 碼頁（如 cp950）解 git 的 UTF-8 輸出
+        d = tempfile.mkdtemp(prefix="collab 高中課程 ")
+        self.addCleanup(shutil.rmtree, d, True)
+        git(d, "init", "-q", "-b", "dev")
+        env = dict(os.environ, PYTHONUTF8="0")
+        done = run(["python3", CORE, "--agent", "claude"],
+                   stdin=json.dumps(bash_payload(d, "git push --force origin dev")), env=env)
+        self.assertNotIn("Traceback", done.stderr)
+        _, reason = decision(done)
+        self.assertIn("force push", reason)
+
 
 def commit_all(repo, message="c"):
     git(repo, "add", "-A")
@@ -738,6 +751,20 @@ class DocCheck(unittest.TestCase):
         self.write("STATE.md", "見 `AGENTS.md`\n")
         self.write("CLAUDE.md", "@AGENTS.md\n@STATE.md\n")
         done = self.check()
+        self.assertEqual(done.returncode, 0, done.stderr)
+
+    def test_unicode_repo_path_without_utf8_mode(self):
+        repo = tempfile.mkdtemp(prefix="collab 高中課程 ")
+        self.addCleanup(shutil.rmtree, repo, True)
+        git(repo, "init", "-q", "-b", "main")
+        os.makedirs(os.path.join(repo, "tools", "hooks"))
+        shutil.copy(DOC_CHECK, os.path.join(repo, "tools", "hooks", "doc_check.py"))
+        for name, text in (("AGENTS.md", "規則\n"), ("STATE.md", "狀態\n"), ("CLAUDE.md", "@AGENTS.md\n@STATE.md\n")):
+            with open(os.path.join(repo, name), "w", encoding="utf-8") as f:
+                f.write(text)
+            git(repo, "add", name)
+        env = dict(os.environ, PYTHONUTF8="0")
+        done = run(["python3", os.path.join(repo, "tools", "hooks", "doc_check.py")], cwd=repo, env=env)
         self.assertEqual(done.returncode, 0, done.stderr)
 
     def test_oversize_markdown(self):

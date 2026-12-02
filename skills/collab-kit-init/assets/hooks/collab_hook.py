@@ -160,7 +160,8 @@ def git(args, cwd):
     """跑 git，回傳去尾的 stdout；失敗回傳 None（不吞錯誤：呼叫端依 None 走保守路徑）。"""
     try:
         done = subprocess.run(
-            ["git"] + args, cwd=cwd, capture_output=True, text=True, timeout=5
+            ["git"] + args, cwd=cwd, capture_output=True, text=True, timeout=5,
+            encoding="utf-8", errors="replace",  # 不靠系統碼頁：Windows 上中文路徑會解碼失敗
         )
     except (OSError, subprocess.SubprocessError):
         return None
