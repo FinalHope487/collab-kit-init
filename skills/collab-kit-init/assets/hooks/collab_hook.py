@@ -288,17 +288,99 @@ def check_push(command, cwd, allow_push_main):
     return None
 
 
+def _shell_segments(text):
+    """依「沒加引號」的 ; & | ( ) 與換行把指令切成簡單指令，回傳 [[token, ...], ...]，token 已去掉引號。
+    引號沒配成對時回傳 None。不處理 $(...)、反引號、heredoc、變數展開，跳脫字元只認雙引號裡的 \\"。"""
+    segments, tokens, cur, in_token, quote, i = [], [], [], False, None, 0
+    while i < len(text):
+        c = text[i]
+        if quote:
+            if c == quote:
+                quote = None
+            elif c == "\\" and quote == '"' and text[i + 1:i + 2] == '"':
+                cur.append('"')
+                i += 1
+            else:
+                cur.append(c)
+        elif c in "'\"":
+            quote, in_token = c, True
+        elif c in ";&|()\n":
+            if in_token:
+                tokens.append("".join(cur))
+                cur, in_token = [], False
+            if tokens:
+                segments.append(tokens)
+                tokens = []
+        elif c.isspace():
+            if in_token:
+                tokens.append("".join(cur))
+                cur, in_token = [], False
+        else:
+            cur.append(c)
+            in_token = True
+        i += 1
+    if quote:
+        return None
+    if in_token:
+        tokens.append("".join(cur))
+    if tokens:
+        segments.append(tokens)
+    return segments
+
+
+_OPEN_PROGRAMS = {
+    "open", "xdg-open", "start", "start-process", "invoke-item", "explorer",
+    "chrome", "google-chrome", "chromium", "msedge", "firefox",
+}
+_WRAPPERS = {"sudo", "env", "command", "nohup", "exec", "time", "call", "builtin", "nice"}
+_SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "cmd", "powershell", "pwsh"}
+_SHELL_PAYLOAD_FLAGS = {"-c", "-lc", "-ic", "-command", "/c", "/k"}
+
+
+def _program_name(token):
+    name = re.split(r"[/\\]", token)[-1].lower()
+    return re.sub(r"\.(exe|com|cmd|bat)$", "", name)
+
+
+def _opens_file_url(command, depth=0):
+    """True＝指令把 file:// 交給開啟程式（open、start、chrome 等）。只看實際的指令與參數，
+    引號裡的文字（rg 'file://'、git commit -m "..."、echo ...）不算；sh -c、cmd /c、powershell -Command 的內容會再解一層。"""
+    segments = _shell_segments(command)
+    if segments is None:  # 引號不成對：無法判斷，退回保守的字面比對
+        return bool(_OPEN_COMMAND.search(command))
+    for tokens in segments:
+        i = 0
+        while i < len(tokens) and (re.match(r"\w+=", tokens[i]) or _program_name(tokens[i]) in _WRAPPERS):
+            i += 1
+        if i >= len(tokens):
+            continue
+        program, args = _program_name(tokens[i]), tokens[i + 1:]
+        if program in _OPEN_PROGRAMS and any(_FILE_URL.search(a) for a in args):
+            return True
+        if program in _SHELLS and depth < 2:
+            for j, a in enumerate(args):
+                if a.lower() in _SHELL_PAYLOAD_FLAGS:
+                    if _opens_file_url(" ".join(args[j + 1:]), depth + 1):
+                        return True
+                    break
+    return False
+
+
 def check_shell(command, cwd, root, allow_push_main):
-    if _OPEN_COMMAND.search(command):
+    if _opens_file_url(command):
         return _REASON_FILE_PREVIEW
     return check_push(command, cwd, allow_push_main)
+
+
+# 頁面上要輸入的文字，不是導覽目標：欄位名稱符合就不檢查（browser_type 的 text、表單的 value、按鍵 key 等）
+_TEXT_INPUT_KEYS = {"text", "value", "values", "key", "keys"}
 
 
 def contains_file_url(value):
     if isinstance(value, str):
         return bool(_FILE_URL.search(value))
     if isinstance(value, dict):
-        return any(contains_file_url(item) for item in value.values())
+        return any(contains_file_url(item) for key, item in value.items() if str(key).lower() not in _TEXT_INPUT_KEYS)
     if isinstance(value, list):
         return any(contains_file_url(item) for item in value)
     return False

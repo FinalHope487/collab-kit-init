@@ -1088,6 +1088,12 @@ class BrowserGuard(unittest.TestCase):
             ("claude", "Bash", {"command": "start file:///tmp/index.html"}),
             ("codex", "PowerShell", {"command": "Start-Process 'file:///D:/index.html'"}),
             ("claude", "PowerShell", {"command": "Start-Process 'file:///D:/index.html'"}),
+            ("codex", "Bash", {"command": 'sh -c "chrome file:///tmp/index.html"'}),
+            ("claude", "Bash", {"command": "cd /tmp && start file:///tmp/index.html"}),
+            ("codex", "PowerShell", {"command": "& 'C:/x/chrome.exe' file:///D:/index.html"}),
+            ("codex", "Bash", {"command": "cmd /c start file:///D:/index.html"}),
+            ("claude", "Bash", {"command": "echo 'a;b'; xdg-open file:///tmp/index.html"}),
+            ("claude", "mcp__plugin_playwright_playwright__browser_run_code", {"code": 'await page.goto("file:///tmp/a.html")'}),
         ]
         for agent, name, tool_input in cases:
             with self.subTest(agent=agent, name=name, tool_input=tool_input):
@@ -1105,6 +1111,14 @@ class BrowserGuard(unittest.TestCase):
             ("codex", "Bash", {"command": "rg 'Start-Process file://' docs"}),
             ("codex", "Bash", {"command": "chrome https://example.com; rg 'file://' docs"}),
             ("claude", "Read", {"file_path": "docs/project-rules.md"}),
+            # 引號裡的文字不是指令
+            ("codex", "Bash", {"command": "echo 'start file:///x; ls'"}),
+            ("codex", "Bash", {"command": 'git commit -m "chrome file:///x"'}),
+            ("claude", "Bash", {"command": "echo chrome file:///x"}),
+            # 在頁面上輸入的文字不是導覽目標
+            ("claude", "mcp__plugin_playwright_playwright__browser_type", {"ref": "e1", "text": "file:///tmp/a.html"}),
+            ("claude", "mcp__plugin_playwright_playwright__browser_fill_form", {"fields": [{"name": "n", "value": "file:///x"}]}),
+            ("codex", "mcp__chrome-devtools__fill", {"uid": "1", "value": "file:///x"}),
         ]
         for agent, name, tool_input in cases:
             with self.subTest(agent=agent, name=name, tool_input=tool_input):
