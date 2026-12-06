@@ -41,7 +41,7 @@ disable-model-invocation: true
 bash <本 skill 目錄>/scripts/install.sh --project <專案根目錄> [--backup-dir <專案外的目錄>] [--no-hooks] [--with-design] [--dry-run]
 ```
 
-- 專案有使用者介面（網頁、App、桌面程式）時加 `--with-design`，user 說不要或專案沒有介面就不加。裝完把 `docs/uiux-exploration.md` 第 7 節「本專案情境」依 `docs/spec.md` 與原始碼填寫，取不到的在 `QUESTIONS.md` 開題。`DESIGN.md` 只由 user 修改，不自己改
+- 專案有使用者介面（網頁、App、桌面程式）時加 `--with-design`，user 說不要或專案沒有介面就不加。裝完：（1）在 `STATE.md` 檔案地圖加一列 `DESIGN.md`，寫明「涉及 UI、UX、樣式、版面或視覺元件時先讀」，讓 UI 工作找得到它（`AGENTS.md` 是 kit 擁有，不為此改）；（2）`docs/uiux-exploration.md` 第 7 節「本專案情境」若還是模板佔位，依 `docs/spec.md` 與原始碼填寫，已填過的內容保留不動，取不到的在 `QUESTIONS.md` 開題。`DESIGN.md` 只由 user 修改，不自己改
 - 預設同時安裝 hook 與 git `pre-commit`（見步驟 5），`--project` 必須是 git 專案的頂層目錄。不是 git 專案、或 user 不要 hook 時加 `--no-hooks`
 - 規則一律寫進 `AGENTS.md`，內容不同時舊檔留成 `AGENTS.md.bak`
 - 預檢：`CLAUDE.md` 或 `AGENTS.md` 是 symlink、兩者是同一個檔（硬連結）、任何要寫的檔是目錄或斷掉的 symlink、任何要寫的路徑經過 symlink 目錄（如 `docs`、`tools/hooks`、`.claude`）、`docs/procedures/` 的檔、`.collab-kit-version` 或 `.collab-kit-manifest` 是 symlink 時，腳本中止（結束碼 3），不寫任何東西（含 `--dry-run`）。把問題清單轉給 user 處理。`.bak` 已存在時不覆蓋，改用 `.bak.1`、`.bak.2`

@@ -498,6 +498,10 @@ bash "$INSTALL" --project "$D" --no-hooks --with-design > "$WORK/design2.out" 2>
 check "重跑不覆蓋專案已改的 DESIGN.md，回報已存在" "[ $RC -eq 0 ] && [ \"\$(md5sum < \"\$D/DESIGN.md\")\" = \"\$BEFORE\" ] && grep -q '已存在.*DESIGN.md' \"\$WORK/design2.out\""
 check "三個檔不進 .collab-kit-manifest（專案擁有）" "! grep -q 'DESIGN.md\|uiux-' \"\$D/.collab-kit-manifest\""
 check "模板不帶特定專案的內容" "! grep -rq '高中課程\|audit-course-browser' \"\$ASSETS/design\""
+KC="$WORK/kit-copy"; mkdir -p "$KC"; cp -r "$KIT/skills" "$KC/skills"; rm "$KC/skills/collab-kit-init/assets/design/uiux-resources.md"
+D2="$WORK/design-missing"; mkdir -p "$D2"; git -C "$D2" init -q
+bash "$KC/skills/collab-kit-init/scripts/install.sh" --project "$D2" --no-hooks --with-design > "$WORK/design-missing.out" 2>&1; RC=$?
+check "--with-design 的來源缺檔：預檢中止（結束碼 3），不寫任何東西" "[ $RC -eq 3 ] && grep -q 'uiux-resources.md' \"\$WORK/design-missing.out\" && [ -z \"\$(ls -A \"\$D2\" | grep -v '^.git\$')\" ]"
 check "--help 說明 --with-design" "bash \"\$INSTALL\" --help | grep -q -- '--with-design'"
 
 echo "== hook、pre-commit 與 --with-hooks（tests/test_hooks.py）=="

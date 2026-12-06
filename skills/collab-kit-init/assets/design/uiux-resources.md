@@ -64,7 +64,7 @@
 
 | 資源 | 內容 | 狀態 | 何時用 |
 |---|---|---|---|
-| [Hallmark](https://github.com/nutlope/hallmark) | 檢查常見 AI 視覺套路（漸層、玻璃、制式卡片等）的設計 Skill；本機已裝成 `hallmark` skill | N/V | 審查方案是否像 AI 模板時；它列的是風險訊號，不是禁令 |
+| [Hallmark](https://github.com/nutlope/hallmark) | 檢查常見 AI 視覺套路（漸層、玻璃、制式卡片等）的設計 Skill | N/V | 審查方案是否像 AI 模板時；它列的是風險訊號，不是禁令 |
 | [Garden Skills](https://github.com/ConardLi/garden-skills) | 個人開源 Skill 合集：網頁設計、知識檢索、圖片生成等 | N/V | 想比較另一套網頁設計 Skill 的流程時；先核對目錄裡實際有什麼 |
 | [Claude Design System Prompt](https://github.com/Trystan-SA/claude-design-system-prompt) | 第三方逆向整理的設計系統 prompt，不是 Anthropic 官方 | N/V | 比較設計判斷方法時；不整份套用 |
 | [網頁設計 Skill 橫向評比](https://josh.hu/designcompare/) | 同一份 brief 交給多個設計 Skill（頁面現有 7 個）的產出並排比較 | N/V | 挑設計 Skill 前；單次結果不代表普遍排名 |
@@ -83,7 +83,6 @@
 | [Apple Human Interface Guidelines](https://developer.apple.com/design/human-interface-guidelines/) | Apple 各平台的介面指南：互動、回饋、版面、無障礙 | E/L | 參考跨裝置互動時；原生模式不硬套到 Web |
 | [Google Learn Your Way](https://x.com/zephyr_lumia/status/2126109804485841383) | X 貼文：Google 的個人化互動教材實驗 | N/L | 教材、學習類產品優先參考：導覽、閱讀與練習的銜接 |
 | [Excalidraw for AI Agents](https://x.com/saboo_shubham_/status/2079747628171157835) | X 貼文：讓 agent 畫手繪風流程圖與 wireframe 的工具 | N/L | 方案需要先畫流程或線框時；先確認原文指哪個工具 |
-| VibeAcademy 筆記 | user 的 Notion 筆記：互動軟體與 AI 協作課程 | N/L | 少用；只有在找課程類產品案例時 |
 
 找真實案例時不限於上表。依任務找公開可操作的產品，例如長文閱讀器的資訊密度、筆記工具的可恢復編輯、教育產品的學習節奏。每個案例記下頁面 URL、觀察日期與不能照搬的部分。
 
@@ -92,9 +91,8 @@
 | 資源 | 內容 | 狀態 | 何時用 |
 |---|---|---|---|
 | UI/UX 審查與動效優化：兩套 Prompt | user 的 Notion 筆記。審查八原則：系統能判斷的不留給使用者、此刻沒用的不出現、能替人做的直接做、同一件事處處一樣、按下有回應再按能收回、不打斷、常用的好做會丟東西的難誤碰、介面自己說明自己。動效：從狀態變化找機會、曲線一致、克制、跟手可打斷、不吃效能、尊重 reduced motion | N/V | 審查互動或設計動效時。原文的「直接合併上線」不是授權 |
-| [GSAP Skills](https://github.com/greensock/gsap-skills) | GSAP 動畫庫官方 Skill；本機已裝 `gsap-*` skills | N/V | 只在複雜時間序列動畫證明需要時；簡單轉場用 CSS。加 GSAP 是新增相依，要先問 user |
+| [GSAP Skills](https://github.com/greensock/gsap-skills) | GSAP 動畫庫官方 Skill | N/V | 只在複雜時間序列動畫證明需要時；簡單轉場用 CSS。加 GSAP 是新增相依，要先問 user |
 | [Radix Primitives](https://www.radix-ui.com/primitives) | React 的無樣式、可及互動元件 | E/V | 非 React 專案不用；只參考其鍵盤行為 |
-| 生成式 AI 畫面紋理後處理構想 | user 的 Notion 筆記：給 AI 生成畫面加材質紋理的想法 | N/L | 通常不用；只在有產品理由且不傷可讀性時 |
 | [Retro Diffusion](https://retrodiffusion.ai/) | 生成像素藝術與遊戲 Sprite 的付費工具 | N/L | 通常不用；遊戲美術才相關 |
 | [Blender Skills](https://github.com/arjun988/blender-skills) | 讓 agent 操作 Blender 做 3D 建模並匯入遊戲引擎 | N/L | 通常不用；3D 或遊戲資產才相關 |
 
@@ -105,7 +103,6 @@
 | [Playwright](https://github.com/microsoft/playwright) | 跨瀏覽器自動化與端對端測試框架 | N/L | 擴充專案的瀏覽器稽核時 |
 | [Playwright visual comparisons](https://playwright.dev/docs/test-snapshots) | Playwright 的截圖比對功能 | E/V | 做視覺回歸時；截圖一致不代表好用 |
 | [bb-browser](https://github.com/epiral/bb-browser) | 讓 agent 操作瀏覽器的工具 | N/L | 少用；預設不用已登入的個人 session |
-| Webwright 研究筆記 | user 的 Notion 筆記：Playwright 的 agent 版，原工具與版本待查 | N/L | 少用；找 agent 瀏覽器測試做法時 |
 | [axe-core](https://github.com/dequelabs/axe-core) | 自動無障礙檢查引擎 | E/L | 掃描可及性時；不能取代實際鍵盤與讀屏檢查。加進專案是新增相依，要先問 user |
 | [Chrome DevTools Performance](https://developer.chrome.com/docs/devtools/performance/) | 錄製並分析長任務、版面重排、繪製、互動延遲 | E/L | 定位效能退化時 |
 

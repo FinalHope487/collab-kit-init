@@ -88,7 +88,12 @@ for d in docs docs/plans docs/procedures ROADMAP tools; do
 done
 PREFLIGHT_FILES="CLAUDE.md AGENTS.md QUESTIONS.md ROADMAP.md ROADMAP/later.md ROADMAP/parked.md DECISIONS.md STATE.md docs/spec.md docs/plans/README.md docs/project-rules.md docs/testing.md docs/cold-review.md tools/outline.py .collab-kit-version .collab-kit-manifest"
 for pf in "$ASSETS"/procedures/*.md; do PREFLIGHT_FILES="$PREFLIGHT_FILES docs/procedures/$(basename "$pf")"; done
-if [ "$WITH_DESIGN" -eq 1 ]; then PREFLIGHT_FILES="$PREFLIGHT_FILES DESIGN.md docs/uiux-exploration.md docs/uiux-resources.md"; fi
+if [ "$WITH_DESIGN" -eq 1 ]; then
+  PREFLIGHT_FILES="$PREFLIGHT_FILES DESIGN.md docs/uiux-exploration.md docs/uiux-resources.md"
+  for df in DESIGN.md uiux-exploration.md uiux-resources.md; do
+    [ -f "$ASSETS/design/$df" ] || problem "--with-design 需要的來源不存在：$ASSETS/design/$df（kit 不完整，不寫任何東西）"
+  done
+fi
 for f in $PREFLIGHT_FILES; do
   if [ -L "$PROJECT/$f" ] && [ ! -e "$PROJECT/$f" ]; then problem "$f 是斷掉的 symlink"
   elif [ -e "$PROJECT/$f" ] && [ ! -f "$PROJECT/$f" ]; then problem "$f 存在但不是一般檔案（可能是目錄）"; fi
