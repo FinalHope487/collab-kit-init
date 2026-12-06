@@ -12,6 +12,7 @@ disable-model-invocation: true
 |---|---|---|
 | kit | 規則檔（`AGENTS.md`）、`docs/procedures/*.md`、`.collab-kit-version`、`.collab-kit-manifest` | 每次整份覆寫。規則檔內容不同時舊檔留成 `.bak`（或備份到 `--backup-dir`）。專案不改這些檔 |
 | 專案 | `STATE.md`、`DECISIONS.md`、`QUESTIONS.md`、`ROADMAP.md`、`ROADMAP/`、`docs/spec.md`、`docs/plans/`、`docs/project-rules.md`、`docs/testing.md`、`docs/cold-review.md`、`tools/outline.py` | 缺才建，已存在不覆蓋 |
+| 專案（選用） | `DESIGN.md`、`docs/uiux-exploration.md`、`docs/uiux-resources.md` | 只在加 `--with-design` 時建，缺才建，已存在不覆蓋；不加就完全不碰 |
 | 專案 | `CLAUDE.md` | 只保證它匯入 `AGENTS.md` 與 `STATE.md`。不存在就新建；已有 `@` 匯入時保留原內容、只補缺的行；完全沒有 `@` 匯入時換成兩行匯入並留 `.bak` |
 
 專案專屬的規則寫進 `docs/project-rules.md`，不寫進規則檔或 `docs/procedures/`：那兩處下次升級會被覆寫。
@@ -27,6 +28,7 @@ disable-model-invocation: true
 | `assets/DECISIONS.md` | 決策表的模板：一個決定一行 |
 | `assets/spec.md`、`assets/plans-README.md` | `docs/spec.md` 與 `docs/plans/README.md` 的模板 |
 | `assets/project-rules.md`、`assets/testing.md`、`assets/cold-review.md` | 專案自己填值的模板 |
+| `assets/design/` | 有使用者介面的專案選用（`--with-design`）：`DESIGN.md` 兩層介面規範（底線加預設風格）、`uiux-exploration.md` 上限探索流程、`uiux-resources.md` 外部資源索引 |
 | `assets/hooks/` | hook（預設安裝，`--no-hooks` 不裝）：`collab_hook.py` 共用核心、`collab_adapters.py` 兩個 agent 的輸入差異、`doc_check.py` 與 `pre-commit` 文件檢查 |
 | `scripts/merge_hooks.py` | 把 hook 設定冪等合併進各 agent 的設定檔（見步驟 5） |
 | `assets/environment.md` | 腳本不建；專案需要記外部事實時手動複製成 `docs/environment.md` |
@@ -36,9 +38,10 @@ disable-model-invocation: true
 ## 步驟 1：跑腳本
 
 ```bash
-bash <本 skill 目錄>/scripts/install.sh --project <專案根目錄> [--backup-dir <專案外的目錄>] [--no-hooks] [--dry-run]
+bash <本 skill 目錄>/scripts/install.sh --project <專案根目錄> [--backup-dir <專案外的目錄>] [--no-hooks] [--with-design] [--dry-run]
 ```
 
+- 專案有使用者介面（網頁、App、桌面程式）時加 `--with-design`，user 說不要或專案沒有介面就不加。裝完把 `docs/uiux-exploration.md` 第 7 節「本專案情境」依 `docs/spec.md` 與原始碼填寫，取不到的在 `QUESTIONS.md` 開題。`DESIGN.md` 只由 user 修改，不自己改
 - 預設同時安裝 hook 與 git `pre-commit`（見步驟 5），`--project` 必須是 git 專案的頂層目錄。不是 git 專案、或 user 不要 hook 時加 `--no-hooks`
 - 規則一律寫進 `AGENTS.md`，內容不同時舊檔留成 `AGENTS.md.bak`
 - 預檢：`CLAUDE.md` 或 `AGENTS.md` 是 symlink、兩者是同一個檔（硬連結）、任何要寫的檔是目錄或斷掉的 symlink、任何要寫的路徑經過 symlink 目錄（如 `docs`、`tools/hooks`、`.claude`）、`docs/procedures/` 的檔、`.collab-kit-version` 或 `.collab-kit-manifest` 是 symlink 時，腳本中止（結束碼 3），不寫任何東西（含 `--dry-run`）。把問題清單轉給 user 處理。`.bak` 已存在時不覆蓋，改用 `.bak.1`、`.bak.2`

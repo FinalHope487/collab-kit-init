@@ -872,7 +872,8 @@ class InstallWithHooks(unittest.TestCase):
             self.assertTrue(os.path.isfile(os.path.join(self.repo, rel)), rel)
         report = done.stdout.split("== 安裝的 hook", 1)[1]
         for line in (".claude/settings.json（claude）", ".codex/hooks.json（codex）",
-                     "PreToolUse（matcher: Bash|Edit|Write|MultiEdit|Read）", "PreToolUse（matcher: Bash|apply_patch）",
+                     "PreToolUse（matcher: ^(?:Bash|PowerShell|Edit|Write|MultiEdit|Read|mcp__.*(?:browser|playwright|devtools|cua_repl).*)$）",
+                     "PreToolUse（matcher: ^(?:Bash|PowerShell|apply_patch|mcp__.*(?:browser|playwright|devtools|cua_repl).*)$）",
                      "SessionStart（matcher: startup|resume|clear|compact）", "git pre-commit"):
             self.assertIn(line, report)
         self.assertNotIn("Stop（matcher", report)  # Stop 不限工具，不印 matcher
@@ -1045,6 +1046,81 @@ class InstallWithHooks(unittest.TestCase):
         self.install()
         stamp = open(os.path.join(self.repo, ".collab-kit-version")).read().strip()
         self.assertRegex(stamp, r"^[0-9a-f]{12}$")
+
+
+class BrowserGuard(unittest.TestCase):
+    """擋用 file:// 開本機頁面：安裝的 PreToolUse matcher 要涵蓋瀏覽器工具，hook 要擋下、其餘照常放行。
+    來源是 高中課程 的 tools/hooks/test_browser_guard.py（2026-12-05），改成讀 kit 自己的 merge_hooks 與 hook。"""
+
+    @classmethod
+    def setUpClass(cls):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("merge_hooks", MERGE)
+        cls.merge = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.merge)
+        cls.repo = new_repo()
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.repo, ignore_errors=True)
+
+    def reaches_hook(self, agent, name):
+        import re
+        [group] = self.merge.desired(agent, False)["PreToolUse"]
+        return re.search(group["matcher"], name) is not None
+
+    def run_hook(self, agent, name, tool_input):
+        """依安裝的 matcher 決定 hook 會不會被呼叫；回傳 deny 理由，沒被呼叫或放行回 None。"""
+        if not self.reaches_hook(agent, name):
+            return None
+        payload = {"hook_event_name": "PreToolUse", "cwd": self.repo, "tool_name": name, "tool_input": tool_input}
+        done = hook(agent, payload)
+        self.assertEqual(done.stderr, "")
+        return decision(done)[1]
+
+    def test_direct_file_navigation_is_denied(self):
+        cases = [
+            ("codex", "mcp__cua_repl__js", {"code": 'await tab.goto("file:///D:/index.html")'}),
+            ("codex", "mcp__cua_repl__js", {"code": 'await tab.goto("file:/D:/index.html")'}),
+            ("claude", "mcp__plugin_playwright_playwright__browser_navigate", {"url": "FILE:///tmp/index.html"}),
+            ("codex", "mcp__chrome-devtools__new_page", {"options": {"url": "file:///tmp/index.html"}}),
+            ("codex", "Bash", {"command": "chrome file:///tmp/index.html"}),
+            ("claude", "Bash", {"command": "start file:///tmp/index.html"}),
+            ("codex", "PowerShell", {"command": "Start-Process 'file:///D:/index.html'"}),
+            ("claude", "PowerShell", {"command": "Start-Process 'file:///D:/index.html'"}),
+        ]
+        for agent, name, tool_input in cases:
+            with self.subTest(agent=agent, name=name, tool_input=tool_input):
+                reason = self.run_hook(agent, name, tool_input)
+                self.assertTrue(reason, "hook 未回傳拒絕訊息")
+                self.assertIn("HTTP(S)", reason)
+                self.assertIn("專案文件指定的瀏覽器稽核指令", reason)
+
+    def test_other_calls_are_allowed(self):
+        cases = [
+            ("codex", "mcp__cua_repl__js", {"code": 'await tab.goto("http://127.0.0.1:8765")'}),
+            ("claude", "mcp__chrome-devtools__navigate_page", {"url": "https://example.com/"}),
+            ("codex", "Bash", {"command": "node audit.js --local"}),
+            ("codex", "Bash", {"command": "rg 'file://' docs"}),
+            ("codex", "Bash", {"command": "rg 'Start-Process file://' docs"}),
+            ("codex", "Bash", {"command": "chrome https://example.com; rg 'file://' docs"}),
+            ("claude", "Read", {"file_path": "docs/project-rules.md"}),
+        ]
+        for agent, name, tool_input in cases:
+            with self.subTest(agent=agent, name=name, tool_input=tool_input):
+                self.assertIsNone(self.run_hook(agent, name, tool_input))
+
+    def test_matcher_reaches_browser_tools_but_not_unrelated_mcp_tools(self):
+        for agent in ("claude", "codex"):
+            self.assertTrue(self.reaches_hook(agent, "mcp__plugin_playwright_playwright__browser_navigate"))
+            self.assertTrue(self.reaches_hook(agent, "PowerShell"))
+            self.assertFalse(self.reaches_hook(agent, "mcp__notion__notion-search"))
+            self.assertFalse(self.reaches_hook(agent, "XBash"))  # 加了 ^…$ 之後不再是子字串比對
+
+    def test_browser_tool_without_file_url_exits_cleanly(self):
+        done = hook("claude", {"hook_event_name": "PreToolUse", "cwd": self.repo,
+                               "tool_name": "mcp__chrome-devtools__list_pages", "tool_input": {}})
+        self.assertEqual((done.returncode, done.stdout.strip()), (0, ""))
 
 
 class DocsMentionCodexOnlyInHookSections(unittest.TestCase):

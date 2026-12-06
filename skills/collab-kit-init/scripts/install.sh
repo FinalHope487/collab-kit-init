@@ -13,12 +13,13 @@ MERGE_HOOKS="$SKILL_DIR/scripts/merge_hooks.py"
 PROJECT="$PWD"
 DRY=0
 WITH_HOOKS=1
+WITH_DESIGN=0
 ALLOW_PUSH_MAIN=0
 BACKUP_DIR=""
 
 usage() {
   cat <<'USAGE'
-用法: install.sh [--project DIR] [--dry-run] [--backup-dir DIR] [--no-hooks | --allow-push-main]
+用法: install.sh [--project DIR] [--dry-run] [--backup-dir DIR] [--no-hooks | --allow-push-main] [--with-design]
 
   --project DIR   專案根目錄（預設：目前工作目錄）
   --dry-run       只印出會做什麼，不寫檔
@@ -32,6 +33,8 @@ usage() {
   --with-hooks    舊參數，現在等同預設，保留相容
   --allow-push-main  專案已明寫放行 push main / master 時，hook 不擋 push main / master（force push 與密鑰檔仍擋）；
                     不能和 --no-hooks 併用
+  --with-design   有使用者介面的專案加：另建 DESIGN.md（介面設計規範）、docs/uiux-exploration.md（上限探索流程）、
+                  docs/uiux-resources.md（外部資源索引）。專案擁有：缺才建、已存在不覆蓋；不加則完全不碰這三個檔
 
 規則檔：一律寫進 AGENTS.md（內容不同時舊檔留成 AGENTS.md.bak；.bak 已存在就依序用 .bak.1、.bak.2，不覆蓋）。
 預檢：CLAUDE.md 或 AGENTS.md 是 symlink、兩者是同一個檔、任何要寫的檔是目錄或斷掉的 symlink、
@@ -56,6 +59,7 @@ while [ $# -gt 0 ]; do
     --dry-run) DRY=1; shift ;;
     --with-hooks) WITH_HOOKS=1; shift ;;
     --no-hooks) WITH_HOOKS=0; shift ;;
+    --with-design) WITH_DESIGN=1; shift ;;
     --allow-push-main) ALLOW_PUSH_MAIN=1; shift ;;
     --backup-dir) BACKUP_DIR="${2:?--backup-dir 需要路徑}"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
@@ -84,6 +88,7 @@ for d in docs docs/plans docs/procedures ROADMAP tools; do
 done
 PREFLIGHT_FILES="CLAUDE.md AGENTS.md QUESTIONS.md ROADMAP.md ROADMAP/later.md ROADMAP/parked.md DECISIONS.md STATE.md docs/spec.md docs/plans/README.md docs/project-rules.md docs/testing.md docs/cold-review.md tools/outline.py .collab-kit-version .collab-kit-manifest"
 for pf in "$ASSETS"/procedures/*.md; do PREFLIGHT_FILES="$PREFLIGHT_FILES docs/procedures/$(basename "$pf")"; done
+if [ "$WITH_DESIGN" -eq 1 ]; then PREFLIGHT_FILES="$PREFLIGHT_FILES DESIGN.md docs/uiux-exploration.md docs/uiux-resources.md"; fi
 for f in $PREFLIGHT_FILES; do
   if [ -L "$PROJECT/$f" ] && [ ! -e "$PROJECT/$f" ]; then problem "$f 是斷掉的 symlink"
   elif [ -e "$PROJECT/$f" ] && [ ! -f "$PROJECT/$f" ]; then problem "$f 存在但不是一般檔案（可能是目錄）"; fi
@@ -376,6 +381,11 @@ install_file "project-rules.md"      "docs/project-rules.md"
 install_file "testing.md"            "docs/testing.md"
 install_file "cold-review.md"         "docs/cold-review.md"
 install_file "outline.py"            "tools/outline.py"
+if [ "$WITH_DESIGN" -eq 1 ]; then
+  install_file "design/DESIGN.md"            "DESIGN.md"
+  install_file "design/uiux-exploration.md"  "docs/uiux-exploration.md"
+  install_file "design/uiux-resources.md"    "docs/uiux-resources.md"
+fi
 
 # ---- kit 擁有的程序檔：每次整份覆寫，並寫版本戳 ----
 for p in "$ASSETS"/procedures/*.md; do

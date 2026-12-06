@@ -43,6 +43,9 @@ def command(agent, allow_push_main):
 
 OUR_EVENTS = ("SessionStart", "PreToolUse", "PostToolUse", "Stop")
 
+# 瀏覽器類 MCP 工具（名稱含 browser、playwright、devtools、cua_repl）：collab_hook.py 用同一組字樣擋 file:// 開頁
+BROWSER_TOOLS = "mcp__.*(?:browser|playwright|devtools|cua_repl).*"
+
 
 def desired(agent, allow_push_main):
     cmd = command(agent, allow_push_main)
@@ -55,12 +58,12 @@ def desired(agent, allow_push_main):
         start["additionalContextLimit"] = 6000
         return {
             "SessionStart": [{"matcher": "startup|resume|clear|compact", "hooks": [start]}],
-            "PreToolUse": [{"matcher": "Bash|apply_patch", "hooks": [pre]}],
+            "PreToolUse": [{"matcher": "^(?:Bash|PowerShell|apply_patch|" + BROWSER_TOOLS + ")$", "hooks": [pre]}],
             "PostToolUse": [{"matcher": "apply_patch", "hooks": [post]}],
             "Stop": [{"hooks": [stop]}],
         }
     return {
-        "PreToolUse": [{"matcher": "Bash|Edit|Write|MultiEdit|Read", "hooks": [pre]}],
+        "PreToolUse": [{"matcher": "^(?:Bash|PowerShell|Edit|Write|MultiEdit|Read|" + BROWSER_TOOLS + ")$", "hooks": [pre]}],
         "PostToolUse": [{"matcher": "Edit|Write|MultiEdit|NotebookEdit", "hooks": [post]}],
         "Stop": [{"hooks": [stop]}],
     }
@@ -69,7 +72,7 @@ def desired(agent, allow_push_main):
 # 給安裝報告用的一句話說明；鍵是事件名稱。desired() 新增事件時一併補上（測試會檢查）
 PURPOSE = {
     "SessionStart": "開工時把 STATE.md 注入上下文，STATE.md 超過上限或〈目標〉〈下一步〉有問題時附警告",
-    "PreToolUse": "擋 push main / master／預設分支與 force push、改 docs/spec.md、碰 .env 與金鑰檔；"
+    "PreToolUse": "擋 push main / master／預設分支與 force push、用 file:// 開本機頁面、改 docs/spec.md、碰 .env 與金鑰檔；"
     "改 AGENTS.md 或 docs/procedures/ 先要 agent 重想位置，第 2 次起交給 user",
     "PostToolUse": "記下檔案工具改過的檔（存在 .git 內，不進工作樹）",
     "Stop": "結束回合時還有沒 commit 的改動就擋一次，提醒照 docs/procedures/close-round.md 收尾",

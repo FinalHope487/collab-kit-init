@@ -35,7 +35,7 @@ P="$WORK/fresh"; mkdir -p "$P"; git -C "$P" init -q
 bash "$INSTALL" --project "$P" > "$WORK/fresh.out" 2>&1; RC=$?
 check "腳本結束碼 0" "[ $RC -eq 0 ]"
 check "預設安裝 hook：tools/hooks、兩份設定檔、pre-commit 都在" "[ -f \"\$P/tools/hooks/collab_hook.py\" ] && [ -f \"\$P/.claude/settings.json\" ] && [ -f \"\$P/.codex/hooks.json\" ] && [ -f \"\$P/.git/hooks/pre-commit\" ]"
-check "報告有〈安裝的 hook〉並逐項列出事件與設定檔" "grep -q '== 安裝的 hook' \"\$WORK/fresh.out\" && grep -q '.claude/settings.json（claude）' \"\$WORK/fresh.out\" && grep -q '.codex/hooks.json（codex）' \"\$WORK/fresh.out\" && grep -q -- '- PreToolUse（matcher: Bash|Edit|Write|MultiEdit|Read）：' \"\$WORK/fresh.out\" && grep -q -- '- Stop：' \"\$WORK/fresh.out\""
+check "報告有〈安裝的 hook〉並逐項列出事件與設定檔" "grep -q '== 安裝的 hook' \"\$WORK/fresh.out\" && grep -q '.claude/settings.json（claude）' \"\$WORK/fresh.out\" && grep -q '.codex/hooks.json（codex）' \"\$WORK/fresh.out\" && grep -qF -- '- PreToolUse（matcher: ^(?:Bash|PowerShell|Edit|Write|MultiEdit|Read|mcp__.*(?:browser|playwright|devtools|cua_repl).*)\$）：' \"\$WORK/fresh.out\" && grep -q -- '- Stop：' \"\$WORK/fresh.out\""
 P2="$WORK/fresh-nohooks"; mkdir -p "$P2"; git -C "$P2" init -q
 bash "$INSTALL" --project "$P2" --no-hooks > "$WORK/nohooks.out" 2>&1; RC=$?
 check "--no-hooks：結束碼 0，報告寫『未安裝 hook』" "[ $RC -eq 0 ] && grep -q '未安裝 hook' \"\$WORK/nohooks.out\""
@@ -485,6 +485,20 @@ check "規則檔回報委由冷審查收尾規則定義" "grep -q '有跑冷審�
 check "STATE.md 停損訊號含資料遺失／誤推送／誤對外發送" "grep -q '資料遺失、誤推送或誤對外發送' \"\$ASSETS/STATE.md\""
 check "規則檔規定改規格寫 docs/spec.proposed.md，由 user 自己套用" "grep -q 'docs/spec.proposed.md' \"\$RULES_SRC\" && grep -q '由 user 自己套用' \"\$RULES_SRC\""
 check "規則檔與程序檔語言規則一致（不寫死中文自然語言）" "! grep -rq '中文自然語言' \"\$ASSETS\""
+
+echo "== --with-design（選用的介面設計文件）=="
+D="$WORK/design"; mkdir -p "$D"; git -C "$D" init -q
+check "預設安裝不建 DESIGN.md 與 docs/uiux-*.md" "[ ! -e \"\$P/DESIGN.md\" ] && [ ! -e \"\$P/docs/uiux-exploration.md\" ] && [ ! -e \"\$P/docs/uiux-resources.md\" ]"
+bash "$INSTALL" --project "$D" --no-hooks --with-design --dry-run > "$WORK/design-dry.out" 2>&1; RC=$?
+check "--with-design --dry-run 結束碼 0，列出三個待建立，沒寫任何檔" "[ $RC -eq 0 ] && grep -q '待建立.*DESIGN.md' \"\$WORK/design-dry.out\" && grep -q '待建立.*docs/uiux-exploration.md' \"\$WORK/design-dry.out\" && grep -q '待建立.*docs/uiux-resources.md' \"\$WORK/design-dry.out\" && [ ! -e \"\$D/DESIGN.md\" ]"
+bash "$INSTALL" --project "$D" --no-hooks --with-design > "$WORK/design.out" 2>&1; RC=$?
+check "--with-design 結束碼 0，三個檔與 assets/design 內容相同" "[ $RC -eq 0 ] && same \"\$ASSETS/design/DESIGN.md\" \"\$D/DESIGN.md\" && same \"\$ASSETS/design/uiux-exploration.md\" \"\$D/docs/uiux-exploration.md\" && same \"\$ASSETS/design/uiux-resources.md\" \"\$D/docs/uiux-resources.md\""
+echo "專案自己改過" >> "$D/DESIGN.md"; BEFORE="$(md5sum < "$D/DESIGN.md")"
+bash "$INSTALL" --project "$D" --no-hooks --with-design > "$WORK/design2.out" 2>&1; RC=$?
+check "重跑不覆蓋專案已改的 DESIGN.md，回報已存在" "[ $RC -eq 0 ] && [ \"\$(md5sum < \"\$D/DESIGN.md\")\" = \"\$BEFORE\" ] && grep -q '已存在.*DESIGN.md' \"\$WORK/design2.out\""
+check "三個檔不進 .collab-kit-manifest（專案擁有）" "! grep -q 'DESIGN.md\|uiux-' \"\$D/.collab-kit-manifest\""
+check "模板不帶特定專案的內容" "! grep -rq '高中課程\|audit-course-browser' \"\$ASSETS/design\""
+check "--help 說明 --with-design" "bash \"\$INSTALL\" --help | grep -q -- '--with-design'"
 
 echo "== hook、pre-commit 與 --with-hooks（tests/test_hooks.py）=="
 python3 "$KIT/tests/test_hooks.py" > "$WORK/hooks.out" 2>&1; RC=$?

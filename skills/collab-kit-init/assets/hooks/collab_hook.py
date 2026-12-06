@@ -128,6 +128,19 @@ _PUSH = re.compile(
 # 帶值的 git push 選項：值不是 refspec，要跳過
 _PUSH_OPTS_WITH_VALUE = ("-o", "--push-option", "--repo", "--receive-pack", "--exec")
 _REDIRECT = re.compile(r"\d*[<>]+&?\d*")
+_FILE_URL = re.compile(r"(?<![\w:/])file:[/\\]", re.I)
+_BROWSER_TOOL = re.compile(r"^mcp__.*(?:browser|playwright|devtools|cua_repl)", re.I)
+_OPEN_COMMAND = re.compile(
+    r"""(?:^|[;&|\n])\s*(?:&\s*)?(?:"[^"\n]*[/\\]|'[^'\n]*[/\\]|[^\s'";&|]*[/\\])?"""
+    r"""(?:open|xdg-open|start|start-process|invoke-item|explorer|chrome|chromium|msedge|firefox)"""
+    r"""(?:\.exe)?['"]?\s+[^;&|\n]*?(?<![\w:/])file:[/\\]""",
+    re.I,
+)
+_REASON_FILE_PREVIEW = (
+    "已阻擋直接用 file:// 開啟頁面。手動預覽請使用環境允許的 HTTP(S) 預覽入口；"
+    "需要本機預覽時，只對 127.0.0.1 提供核准的網頁產物。"
+    "自動驗收請使用專案文件指定的瀏覽器稽核指令。"
+)
 
 
 def fail(message):
@@ -276,7 +289,19 @@ def check_push(command, cwd, allow_push_main):
 
 
 def check_shell(command, cwd, root, allow_push_main):
+    if _OPEN_COMMAND.search(command):
+        return _REASON_FILE_PREVIEW
     return check_push(command, cwd, allow_push_main)
+
+
+def contains_file_url(value):
+    if isinstance(value, str):
+        return bool(_FILE_URL.search(value))
+    if isinstance(value, dict):
+        return any(contains_file_url(item) for item in value.values())
+    if isinstance(value, list):
+        return any(contains_file_url(item) for item in value)
+    return False
 
 
 def check_files(agent, tool_name, tool_input, cwd, root):
@@ -493,6 +518,8 @@ def pre_tool_use(agent, data, root, allow_push_main):
     command = adapters.shell_command(agent, tool_name, tool_input)
     if command is not None:
         reason = check_shell(command, cwd, root, allow_push_main)
+    elif _BROWSER_TOOL.match(tool_name) and contains_file_url(tool_input):
+        reason = _REASON_FILE_PREVIEW
     else:
         reason = check_files(agent, tool_name, tool_input, cwd, root)
     if isinstance(reason, RulesEdit):

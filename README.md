@@ -37,6 +37,7 @@ kit 擁有，每次安裝整份覆寫：
 | `docs/project-rules.md` | 本專案專屬的目錄、驗證指令、替身、服務埠、工具執行方式，以及專案自己的規則 |
 | `docs/testing.md`、`docs/cold-review.md` | 測試分層與推送前驗證；冷審查（獨立子代理優先，外部工具為選用） |
 | `tools/outline.py` | 列出原始碼、`.css`、`.md` 各區塊的起訖行號；讀長檔時只讀要動的那一段 |
+| `DESIGN.md`、`docs/uiux-exploration.md`、`docs/uiux-resources.md` | 選用，加 `--with-design` 才建：介面設計規範（底線加預設風格）、user 指定的上限探索流程、外部資源索引。專案擁有，缺才建 |
 
 用到才建、腳本不建：`docs/troubleshooting.md`（會重複出現的症狀與查法）、`docs/environment.md`（外部事實，從 `assets/environment.md` 複製）、`docs/specs/`（子規格）、`docs/spec.proposed.md`（agent 寫的 `docs/spec.md` 修改後完整內容，由 user 自己套用）。
 
@@ -55,6 +56,7 @@ skills/collab-kit-init/
 ├── assets/plans-README.md          → docs/plans/README.md
 ├── assets/project-rules.md、testing.md、cold-review.md → docs/
 ├── assets/outline.py               → tools/outline.py
+├── assets/design/                  → DESIGN.md、docs/uiux-*.md（選用，--with-design）
 ├── assets/hooks/                   → tools/hooks/、git pre-commit（預設安裝，--no-hooks 不裝）
 ├── scripts/merge_hooks.py          把 hooks 區塊合併進各 agent 的設定檔（見〈hook〉）
 └── assets/environment.md           需要時手動複製成 docs/environment.md
