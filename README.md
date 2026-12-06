@@ -78,7 +78,7 @@ skills/collab-kit-init/
 - 需要 user 同意的動作（push `main` / `master`／預設分支、force push、密鑰檔、受保護檔第 2 次起）：Claude 回 `ask`，user 在原生權限提示按允許後由 agent 執行。Codex 的 `PreToolUse` 不支援 `ask`（回 `ask` 會讓工具照樣執行），一律 `deny`：push 與密鑰檔要 agent 用內建問答工具問 user，user 同意後由 user 自己執行；受保護檔 user 在問答裡同意後，agent 再改一次即放行。
 - `docs/spec.md`、`DESIGN.md` 還沒取得同意時，agent 把修改後的完整內容寫進 `<檔名>.proposed.md`（不受擋），並在 `QUESTIONS.md` 開一題；user 同意後由 agent 改原檔。
 - 專案已明寫放行 push `main` / `master` 時加 `--allow-push-main`（force push 與檔案工具的保護仍擋；不能和 `--no-hooks` 併用）。
-- 停用：`--no-hooks` 只是這次不裝；要移除先前裝的 hook 用 `--remove-hooks`（拿掉兩份設定裡我們的項目、刪 `tools/hooks/` 的 kit 腳本與 kit 裝的 `pre-commit`，專案改過的先備份；之後重裝沿用不裝）。
+- 停用：`--no-hooks` 只是這次不裝；要移除先前裝的 hook 用 `--remove-hooks`（拿掉兩份設定裡我們的項目、刪安裝清單列過的 `tools/hooks/` kit 腳本與 kit 裝的 `pre-commit`，專案改過的先備份；之後重裝沿用不裝）。
 - 有沒有生效：每次 hook 觸發都把時間記進 `.git/collab-heartbeat/<agent>`；`python3 tools/hooks/collab_hook.py --health` 印出兩邊最後觸發時間，從沒觸發過印「未觸發」。安裝報告最後也會印一次。
 - Bash 的 `command` 若是陣列（有些 shell 工具版本如此）會逐項加引號接成字串再檢查；型別異常的輸入一律放行且不崩潰。
 - **不在 hook 範圍**（已實測會放行）：git 別名（`git -c alias.p=push p origin main`）、包在腳本或 `make` 目標裡的 push（`make deploy`）、直譯器內呼叫 git；另外 MCP 工具（例如 GitHub 的 `push_files`、`create_or_update_file`、`merge_pull_request` 可以不經 `git push` 直接動 `main` / `master`）不在 matcher 內，兩個 agent 都一樣。`/usr/bin/git push`、`git -C . push` 則會擋。Codex 若以 shell 包裝 `apply_patch`，官方頁面沒有說明這條路徑是否經過檔案保護。Claude Code 另有靜態的 `permissions.deny` 規則，比 hook 強（deny 優先、涵蓋 Bash 的 `cat`／`sed`／`tee`／重導向、解析 symlink、不會逾時放行），但刻意不用：兩邊要共用同一份核心、行為一致；有需要的專案可以自己加在 `.claude/settings.json` 的 `permissions.deny`。

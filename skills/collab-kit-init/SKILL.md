@@ -42,8 +42,8 @@ bash <本 skill 目錄>/scripts/install.sh --project <專案根目錄> [--backup
 ```
 
 - 文件位置（`--layout`）：全新專案預設 `docs`，`STATE.md`、`DECISIONS.md`、`QUESTIONS.md`、`ROADMAP.md`、`ROADMAP/`、`DESIGN.md` 建在 `docs/` 底下，`CLAUDE.md` 匯入 `@docs/STATE.md`；根目錄已有這些檔或已裝過 kit 的專案用 `root`。記在 `.collab-kit-manifest`，裝過之後不能切換（腳本不搬既有檔）。下面寫的這些檔名，`docs` 配置時都在 `docs/` 底下
-- 重裝已裝過 kit 的專案：先跑 `python3 <本 skill 目錄>/scripts/plan.py --project <專案根目錄> --json <專案外的暫存檔>`，看摘要。`same`／`update`／`create` 照裝；`keep-local`（只有專案改過）與 `conflict`（兩邊都改）把摘要裡的檔名與差異列給 user。再用 `--plan <同一份計畫檔>` 安裝：計畫之後有檔變了會中止，`keep-local`、`conflict` 的檔不覆寫
-- `--remove-hooks`：移除先前裝的 hook（設定裡的項目、`tools/hooks/` 的 kit 腳本、kit 裝的 `pre-commit`；專案改過的先備份）。會刪檔，只在 user 明說要移除 hook 時用。`--no-hooks` 只是這次不裝，不移除
+- 重裝已裝過 kit 的專案：先跑 `python3 <本 skill 目錄>/scripts/plan.py --project <專案根目錄> --json <專案外的暫存檔>`，看摘要。`same`／`update`／`create` 照裝；`keep-local`（只有專案改過）與 `conflict`（兩邊都改）把摘要裡的檔名與差異列給 user。再用 `--plan <同一份計畫檔>` 安裝：計畫之後 kit 版本、安裝選項或任一檔變了會中止。`--plan` 只用於選項不變的重裝；要改選項（含 `--no-hooks`、`--remove-hooks`）就不帶 `--plan`，`keep-local`、`conflict` 的檔不覆寫
+- `--remove-hooks`：移除先前裝的 hook（設定裡的項目、安裝清單列過的 `tools/hooks/` kit 腳本、kit 裝的 `pre-commit`；專案改過的先備份）。會刪檔，只在 user 明說要移除 hook 時用。`--no-hooks` 只是這次不裝，不移除
 
 - 第一次安裝（`.collab-kit-manifest` 沒有 `# option:` 行）先用內建問答工具一次問 user 三題：要不要裝 hook、要不要裝介面設計文件（`--with-design`）、介面給誰用。依答案加 `--no-hooks`／`--with-design`，受眾寫進 `docs/uiux-exploration.md` 第 7 節。選項由腳本記在 `.collab-kit-manifest`，重裝時沿用，不再問也不重新判斷（報告的〈安裝選項〉列出值與來源）；這三題以外的事不另外問，但授權、衝突、資料遺失風險照常要問。裝了 design 時：（1）在 `STATE.md` 檔案地圖加一列 `DESIGN.md`，寫明「涉及 UI、UX、樣式、版面或視覺元件時先讀」，讓 UI 工作找得到它（`AGENTS.md` 是 kit 擁有，不為此改）；（2）`docs/uiux-exploration.md` 第 7 節「本專案情境」其餘若還是模板佔位，依 `docs/spec.md` 與原始碼填寫，已填過的內容保留不動，取不到的在 `QUESTIONS.md` 開題。`DESIGN.md` 要 user 明確同意這次修改才改，照 `AGENTS.md`〈禁止，除非 user 主動要求〉
 - 預設同時安裝 hook 與 git `pre-commit`（見步驟 5），`--project` 必須是 git 專案的頂層目錄。不是 git 專案、或 user 不要 hook 時加 `--no-hooks`

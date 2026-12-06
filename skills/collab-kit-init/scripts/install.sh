@@ -39,8 +39,8 @@ usage() {
                     tools/hooks/、.claude/settings.json 與 .codex/hooks.json 的 hooks 區塊（冪等合併，舊檔留 .bak）、
                     git 的 pre-commit（已有別人的 hook 就不覆蓋）。裝了哪些 hook 會列在報告〈安裝的 hook〉
   --no-hooks      不裝 hook 與 pre-commit（非 git 專案、或 user 不要 hook 時用）。已裝的 hook 不移除，報告會列出
-  --remove-hooks  移除先前裝的 hook：兩份設定裡命令含 tools/hooks/collab_hook.py 的項目、tools/hooks/ 的三個 kit 腳本
-                  （專案改過的先備份）、kit 裝的 git pre-commit（內容和 kit 版不同時先備份）。之後的重裝沿用「不裝」。
+  --remove-hooks  移除先前裝的 hook：兩份設定裡命令含 tools/hooks/collab_hook.py 的項目、安裝清單列過的 tools/hooks/ kit 腳本
+                  （專案改過的先備份；不在清單的同名檔不是 kit 裝的，不刪）、kit 裝的 git pre-commit（內容和 kit 版不同時先備份）。之後的重裝沿用「不裝」。
                   只在 user 明說要移除 hook 時用；不能和 --with-hooks、--allow-push-main 併用
   --with-hooks    裝 hook（第一次安裝的預設；上次用 --no-hooks 時要裝就加這個）
   --allow-push-main  專案已明寫放行 push main / master 時，hook 不擋 push main / master（force push 與密鑰檔仍擋）；
@@ -52,7 +52,8 @@ usage() {
   --layout root|docs  專案文件（STATE.md、DECISIONS.md、QUESTIONS.md、ROADMAP.md、ROADMAP/、DESIGN.md）放在根目錄或 docs/。
                   沒指定時：清單記過就沿用；專案根目錄已有這些檔或已裝過 kit 就用 root；全新專案用 docs。
                   裝過之後不能切換（腳本不搬既有檔）
-  --plan FILE     照 plan.py 產生的計畫安裝：先重算，產生計畫後專案或 kit 有變就中止（結束碼 3）；
+  --plan FILE     照 plan.py 產生的計畫安裝：先重算，kit 的 commit 或安裝腳本、本次安裝選項、任一檔的內容
+                  和產生計畫時不同就中止（結束碼 3）；
                   計畫判為 keep-local（只有專案改過）與 conflict（兩邊都改）的 kit 檔不覆寫，留給 user 決定
 
 規則檔：一律寫進 AGENTS.md（內容不同時舊檔留成 AGENTS.md.bak；.bak 已存在就依序用 .bak.1、.bak.2，不覆蓋）。
@@ -288,7 +289,8 @@ if [ "$REMOVE_HOOKS" -eq 1 ] && [ -z "$PROBLEMS" ]; then
 fi
 PLAN_LINES=""
 if [ -n "$PLAN_FILE" ] && [ -z "$PROBLEMS" ]; then
-  if ! PLAN_LINES="$(python3 "$PLAN_PY" --project "$PROJECT" --verify "$PLAN_FILE" 2>&1)"; then
+  if ! PLAN_LINES="$(python3 "$PLAN_PY" --project "$PROJECT" --verify "$PLAN_FILE" \
+      --options "hooks=$WITH_HOOKS design=$WITH_DESIGN allow-push-main=$ALLOW_PUSH_MAIN layout=$LAYOUT" 2>&1)"; then
     problem "--plan：$PLAN_LINES"; PLAN_LINES=""
   fi
   PLAN_LINES="$(printf '%s\n' "$PLAN_LINES" | tr -d '\r')"
@@ -580,9 +582,12 @@ if [ "$WITH_HOOKS" -eq 1 ]; then
   fi
 fi
 # ---- --remove-hooks：移除先前裝的 hook（只動 kit 裝的東西；專案改過的先備份）----
-remove_kit_file() {  # $1=專案相對路徑  $2=kit 版來源
+remove_kit_file() {  # $1=專案相對路徑  $2=kit 版來源。只刪安裝清單（manifest）列過的檔
   local rel="$1" dest="$PROJECT/$1" bak note=""
   [ -f "$dest" ] || return 0
+  if ! printf '%s\n' "$OLD_MAN" | awk -v p="$rel" '{ sub(/^[^ ]+  /, "") } $0 == p { found = 1 } END { exit !found }'; then
+    report "保留" "$rel（不在安裝清單，不是 kit 裝的，不刪）"; return 0
+  fi
   if locally_changed "$rel" "$2"; then bak="$(backup_dest "$rel" "$dest")"; note="（專案改過：舊檔留成 $(shown "$bak")）"; fi
   if [ "$DRY" -eq 1 ]; then report "待移除" "$rel${note/留成/會留成}"; return; fi
   if [ -n "$note" ]; then make_backup "$dest" "$bak" "$rel" "移除 hook 前備份專案改過的檔"; fi

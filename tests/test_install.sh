@@ -615,6 +615,21 @@ python3 "$PLAN" --project "$G" --json "$WORK/plan-b.json" > /dev/null 2>&1
 echo "又改了一行" >> "$G/docs/procedures/questions.md"
 bash "$INSTALL" --layout root --project "$G" --plan "$WORK/plan-b.json" > "$WORK/plan4.out" 2>&1; RC=$?
 check "產生計畫後專案又變：--plan 結束碼 3，不寫任何東西" "[ $RC -eq 3 ] && grep -q '有變' \"\$WORK/plan4.out\" && grep -q '又改了一行' \"\$G/docs/procedures/questions.md\""
+check "計畫記 kit 的 commit 與安裝腳本雜湊" "python3 -c 'import json,sys; k=json.load(open(sys.argv[1],encoding=\"utf-8\"))[\"kit\"]; sys.exit(not (k[\"commit\"]==sys.argv[2] and len(k[\"scripts\"])==32))' \"\$WORK/plan-b.json\" \"\$(git -C \"\$KIT\" rev-parse HEAD)\""
+python3 "$PLAN" --project "$G" --json "$WORK/plan-c.json" > /dev/null 2>&1
+bash "$INSTALL" --layout root --project "$G" --no-hooks --plan "$WORK/plan-c.json" > "$WORK/plan6.out" 2>&1; RC=$?
+check "--plan 時本次選項和計畫不同（--no-hooks）：結束碼 3" "[ $RC -eq 3 ] && grep -q '安裝選項和產生計畫時不同.*hooks：計畫 1、本次 0' \"\$WORK/plan6.out\" && [ -f \"\$G/tools/hooks/collab_hook.py\" ]"
+GL="$WORK/plan-legacy"; mkdir -p "$GL"; git -C "$GL" init -q
+bash "$INSTALL" --layout root --project "$GL" > /dev/null 2>&1
+sed -i '/^# option:/d' "$GL/.collab-kit-manifest"
+python3 "$PLAN" --project "$GL" --json "$WORK/plan-legacy.json" > /dev/null 2>&1
+bash "$INSTALL" --layout root --project "$GL" --no-hooks --plan "$WORK/plan-legacy.json" > "$WORK/plan-legacy.out" 2>&1; RC=$?
+check "舊清單沒記選項：--plan 加 --no-hooks 以預設 hooks=1 比對，結束碼 3" "[ $RC -eq 3 ] && grep -q 'hooks：計畫 1、本次 0' \"\$WORK/plan-legacy.out\""
+KS="$WORK/kit-script"; mkdir -p "$KS"; cp -r "$KIT/skills" "$KS/skills"
+python3 "$KS/skills/collab-kit-init/scripts/plan.py" --project "$G" --json "$WORK/plan-d.json" > /dev/null 2>&1
+echo "# 只改安裝腳本" >> "$KS/skills/collab-kit-init/scripts/install.sh"
+bash "$KS/skills/collab-kit-init/scripts/install.sh" --layout root --project "$G" --plan "$WORK/plan-d.json" > "$WORK/plan7.out" 2>&1; RC=$?
+check "產生計畫後只改了 kit 的安裝腳本：--plan 結束碼 3" "[ $RC -eq 3 ] && grep -q 'kit 換了版本' \"\$WORK/plan7.out\""
 KP="$WORK/kit-plan"; mkdir -p "$KP"; cp -r "$KIT/skills" "$KP/skills"
 echo "kit 新版加的一行" >> "$KP/skills/collab-kit-init/assets/procedures/questions.md"
 python3 "$KP/skills/collab-kit-init/scripts/plan.py" --project "$G" > "$WORK/plan5.out" 2>&1
@@ -647,6 +662,11 @@ bash "$INSTALL" --layout root --project "$R3" > /dev/null 2>&1
 echo "# 專案自己加的" >> "$R3/tools/hooks/doc_check.py"
 bash "$INSTALL" --layout root --project "$R3" --remove-hooks > "$WORK/rm-edited.out" 2>&1; RC3=$?
 check "--remove-hooks：專案改過的 hook 腳本先備份再刪" "[ $RC3 -eq 0 ] && grep -q '專案自己加的' \"\$R3/tools/hooks/doc_check.py.bak\" && [ ! -e \"\$R3/tools/hooks/doc_check.py\" ] && grep -q '移除.*doc_check.py（專案改過' \"\$WORK/rm-edited.out\""
+R4="$WORK/remove-unlisted"; mkdir -p "$R4"; git -C "$R4" init -q
+bash "$INSTALL" --layout root --project "$R4" --no-hooks > /dev/null 2>&1
+mkdir -p "$R4/tools/hooks"; echo "# 專案自己的 doc_check" > "$R4/tools/hooks/doc_check.py"
+bash "$INSTALL" --layout root --project "$R4" --remove-hooks > "$WORK/rm-unlisted.out" 2>&1; RC4=$?
+check "--remove-hooks：不在安裝清單的同名 hook 檔不刪" "[ $RC4 -eq 0 ] && grep -q '專案自己的 doc_check' \"\$R4/tools/hooks/doc_check.py\" && grep -q '保留.*doc_check.py（不在安裝清單' \"\$WORK/rm-unlisted.out\""
 check "移除後重裝沿用不裝" "[ $RC -eq 0 ] && grep -q 'hook=0（沿用上次）' \"\$WORK/rm3.out\" && [ ! -e \"\$R/tools/hooks\" ]"
 
 echo
