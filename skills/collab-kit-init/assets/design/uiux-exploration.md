@@ -11,7 +11,7 @@
 - 守 `DESIGN.md` 第 1 節。可偏離第 2 節，但守住該條的「意圖」，並在報告寫出偏離哪條、如何守住意圖、證據。
 - 外部參考查 `docs/uiux-resources.md`，只讀相關列。
 - 程式裡的 token 與元件是實作真相。`DESIGN.md` 不手抄一套會和程式分歧的值。
-- 不改 `DESIGN.md`。探索結果經 user 採用後，把新的預設風格寫進 `DESIGN.proposed.md`，在 `QUESTIONS.md` 開題，由 user 套用。
+- 探索中不改 `DESIGN.md`。探索結果經 user 採用後，把新的預設風格寫進 `DESIGN.proposed.md`，在 `QUESTIONS.md` 開題；user 同意後由 agent 改 `DESIGN.md`。
 - 只把跨場景適用、有可重現證據、不限制合理創意的結果提為規則。未驗證的靈感、單頁調整、實驗不寫進規則。
 - 探索記錄寫進 `docs/plans/<任務名>.md`；不為每個階段新增文件。截圖、trace、原型放 scratchpad 或已忽略的路徑。
 

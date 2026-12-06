@@ -5,7 +5,12 @@
   1. 任意 Markdown 不超過 32 KiB
   2. STATE.md 不超過 6 KiB
   3. CLAUDE.md 有匯入 AGENTS.md 與 STATE.md（CLAUDE.md 或 AGENTS.md 這次有動時才查）
+  4. 產生區塊沒過期：Markdown 裡 `<!-- generated: 名稱 -->` 到 `<!-- /generated: 名稱 -->` 之間的內容，
+     要等於 `python tools/gen/<名稱>.py` 印出的內容（只跑這次暫存檔裡出現的區塊）。腳本不存在只警告
   以上有問題時列出全部、以結束碼 1 擋下 commit；確定要略過時用 git commit --no-verify。
+
+專案文件的位置：.collab-kit-manifest 記 layout=docs 時，STATE.md 等在 docs/ 底下（大小與匯入檢查跟著換路徑；
+規則檔寫的 `STATE.md` 這類檔名，在 docs/ 底下找得到就不算斷掉）。
 
 另外有一項只警告、不擋 commit：專案文件（STATE.md、DECISIONS.md、QUESTIONS.md、ROADMAP、
 docs/procedures 等）裡用反引號寫的檔案路徑不存在。反引號裡的字串可能是分支名、URL 路徑或
@@ -23,13 +28,18 @@ MD_MAX = 32 * 1024
 STATE_MAX = 6 * 1024
 
 REF_CHECKED = re.compile(
-    r"^(CLAUDE\.md|AGENTS\.md|STATE\.md|DECISIONS\.md|QUESTIONS\.md|ROADMAP\.md|ROADMAP/[^/]+\.md"
+    r"^(CLAUDE\.md|AGENTS\.md|(docs/)?(STATE|DECISIONS|QUESTIONS|ROADMAP)\.md|(docs/)?ROADMAP/[^/]+\.md"
     r"|docs/procedures/[^/]+\.md|docs/(plans/README|testing|cold-review|project-rules|spec)\.md)$"
 )
+PROJECT_DOCS = ("STATE.md", "DECISIONS.md", "QUESTIONS.md", "ROADMAP.md", "ROADMAP", "DESIGN.md", "DESIGN.proposed.md")
 REF_ALLOW = re.compile(
-    r"^(docs/troubleshooting\.md|docs/environment\.md|docs/spec\.proposed\.md|docs/specs/.*|docs/plans/.+|\.github/.*|archive/)$"
+    r"^(docs/troubleshooting\.md|docs/environment\.md|docs/spec\.proposed\.md|DESIGN(\.proposed)?\.md|docs/specs/.*|docs/plans/.+|\.github/.*|archive/)$"
 )
 BACKTICK = re.compile(r"`([^` <>]+)`")
+GENERATED = re.compile(
+    r"<!--[ \t]*generated:[ \t]*([\w-]+)[ \t]*-->[ \t]*\r?\n(.*?)<!--[ \t]*/generated:[ \t]*\1[ \t]*-->", re.S
+)
+GENERATOR_TIMEOUT = 60
 
 
 class CheckError(Exception):
@@ -53,7 +63,34 @@ def staged_files():
 
 
 def staged_blob(path):
-    return subprocess.run(["git", "show", ":" + path], capture_output=True).stdout
+    """index 裡（要提交的）版本；git 失敗就丟 CheckError，不把空內容當成通過。"""
+    return git(["show", ":" + path], text=False)
+
+
+def generated_blocks(text):
+    """回傳 [(名稱, 區塊內容)]；內容的換行統一成 LF。"""
+    return [(name, body.replace("\r\n", "\n")) for name, body in GENERATED.findall(text)]
+
+
+def run_generator(script):
+    """跑產生腳本，回傳 stdout（換行統一成 LF）；失敗或逾時丟 CheckError。"""
+    try:
+        done = subprocess.run([sys.executable, script], capture_output=True, timeout=GENERATOR_TIMEOUT,
+                              env=dict(os.environ, PYTHONUTF8="1"))
+    except subprocess.TimeoutExpired:
+        raise CheckError("%s 超過 %d 秒沒結束" % (script, GENERATOR_TIMEOUT))
+    if done.returncode != 0:
+        raise CheckError("%s 失敗：%s" % (script, done.stderr.decode("utf-8", "replace").strip()))
+    return done.stdout.decode("utf-8", "replace").replace("\r\n", "\n")
+
+
+def docs_layout():
+    """.collab-kit-manifest 記 layout=docs 時回傳 True（在專案根目錄執行）。"""
+    try:
+        with open(".collab-kit-manifest", encoding="utf-8", errors="replace") as handle:
+            return any(line.startswith("# option:") and "layout=docs" in line.split() for line in handle)
+    except OSError:
+        return False
 
 
 def imports(text):
@@ -120,26 +157,47 @@ def run():
     files = staged_files()
     tracked = set(git(["ls-files", "--cached", "-z"], text=False).decode("utf-8", "replace").split("\0"))
     problems, warnings = [], []
+    in_docs = docs_layout()
+    state_path = "docs/STATE.md" if in_docs else "STATE.md"
 
     for path in files:
         size = len(staged_blob(path))
         if path.lower().endswith(".md") and size > MD_MAX:
             problems.append("%s 有 %d 位元組，超過 32 KiB，請拆分" % (path, size))
-        if path == "STATE.md" and size > STATE_MAX:
-            problems.append("STATE.md 有 %d 位元組，超過 6 KiB 上限，請刪去沿革與過時內容" % size)
+        if path == state_path and size > STATE_MAX:
+            problems.append("%s 有 %d 位元組，超過 6 KiB 上限，請刪去沿革與過時內容" % (path, size))
 
     for path in files:
         if not REF_CHECKED.match(path):
             continue
         text = staged_blob(path).decode("utf-8", "replace")
         for ref in referenced_paths(text):
-            if not (os.path.exists(ref) or ref in tracked):
+            moved = in_docs and ref.split("/")[0] in PROJECT_DOCS and ("docs/" + ref in tracked or os.path.exists("docs/" + ref))
+            if not (os.path.exists(ref) or ref in tracked or moved):
                 warnings.append("%s 引用的 %s 不存在（只警告，不擋 commit）" % (path, ref))
 
-    if ("CLAUDE.md" in files or "AGENTS.md" in files) and os.path.isfile("CLAUDE.md"):
-        with open("CLAUDE.md", "rb") as handle:
-            found = imports(handle.read().decode("utf-8", "replace"))
-        for need in ("AGENTS.md", "STATE.md"):
+    generators = {}
+    for path in files:
+        if not path.lower().endswith(".md"):
+            continue
+        for name, body in generated_blocks(staged_blob(path).decode("utf-8", "replace")):
+            script = os.path.join("tools", "gen", name + ".py")
+            if not os.path.isfile(script):
+                warnings.append("%s 的產生區塊 %s 找不到 %s（只警告，不擋 commit）" % (path, name, script))
+                continue
+            try:
+                if name not in generators:
+                    generators[name] = run_generator(script)
+            except CheckError as exc:
+                problems.append("%s 的產生區塊 %s：%s" % (path, name, exc))
+                continue
+            if generators[name].strip() != body.strip():
+                problems.append("%s 的產生區塊 %s 過期：跑 python %s --write 後重新 git add" % (path, name, script))
+
+    # 查要提交的版本（index），不是工作目錄：工作目錄改好卻沒 add 的匯入不會進 commit
+    if ("CLAUDE.md" in files or "AGENTS.md" in files) and "CLAUDE.md" in tracked:
+        found = imports(staged_blob("CLAUDE.md").decode("utf-8", "replace"))
+        for need in ("AGENTS.md", state_path):
             if need not in found:
                 problems.append("CLAUDE.md 沒有整行 @%s 匯入" % need)
 

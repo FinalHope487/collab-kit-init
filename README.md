@@ -20,7 +20,7 @@ kit 擁有，每次安裝整份覆寫：
 
 | 檔案 | 作用 |
 |---|---|
-| 規則檔 | 一律是 `AGENTS.md`，只讀 `AGENTS.md` 的 agent 也讀得到。內容是 `assets/claude-md-rules.md` 全文。內容不同時舊檔留成 `.bak` |
+| 規則檔 | 一律是 `AGENTS.md`，只讀 `AGENTS.md` 的 agent 也讀得到。內容是 `assets/agents-rules.md` 全文。內容不同時舊檔留成 `.bak` |
 | `docs/procedures/` | `questions.md`、`verification.md`、`data-format.md`、`delegation.md`、`close-round.md`、`chores.md` |
 | `.collab-kit-version` | 規則全文加程序檔的內容雜湊（12 位）。兩個專案的值相同，代表裝的是同一版 |
 
@@ -39,7 +39,7 @@ kit 擁有，每次安裝整份覆寫：
 | `tools/outline.py` | 列出原始碼、`.css`、`.md` 各區塊的起訖行號；讀長檔時只讀要動的那一段 |
 | `DESIGN.md`、`docs/uiux-exploration.md`、`docs/uiux-resources.md` | 選用，加 `--with-design` 才建：介面設計規範（底線加預設風格）、user 指定的上限探索流程、外部資源索引。專案擁有，缺才建 |
 
-用到才建、腳本不建：`docs/troubleshooting.md`（會重複出現的症狀與查法）、`docs/environment.md`（外部事實，從 `assets/environment.md` 複製）、`docs/specs/`（子規格）、`docs/spec.proposed.md`（agent 寫的 `docs/spec.md` 修改後完整內容，由 user 自己套用）。
+用到才建、腳本不建：`docs/troubleshooting.md`（會重複出現的症狀與查法）、`docs/environment.md`（外部事實，從 `assets/environment.md` 複製）、`docs/specs/`（子規格）、`docs/spec.proposed.md`、`DESIGN.proposed.md`（user 還沒同意時，agent 寫的修改後完整內容；user 同意後由 agent 改原檔）。
 
 ## 檔案結構
 
@@ -47,7 +47,8 @@ kit 擁有，每次安裝整份覆寫：
 skills/collab-kit-init/
 ├── SKILL.md                        安裝步驟（觸發時才載入的只有這一份）
 ├── scripts/install.sh              實際寫檔的腳本
-├── assets/claude-md-rules.md       規則全文 → 規則檔
+├── scripts/plan.py                 重裝前的三方比對計畫（上次安裝／專案現況／新 kit），只讀不寫
+├── assets/agents-rules.md          規則全文 → 規則檔
 ├── assets/procedures/*.md          → docs/procedures/
 ├── assets/STATE.md、DECISIONS.md、QUESTIONS.md、ROADMAP.md
 ├── assets/ROADMAP-later.md         → ROADMAP/later.md
@@ -68,15 +69,17 @@ skills/collab-kit-init/
 
 | 項目 | 做什麼 | Claude Code 與 Codex |
 |---|---|---|
-| `SessionStart` | 把 `STATE.md` 注入上下文，「先讀 `STATE.md`」不再靠 agent 遵守；註明當輪要求優先、〈下一步〉不授權自動開工；超過 6 KiB 或〈目標〉〈下一步〉缺少、重複、空白時附警告 | **只裝給 Codex**：Claude 已由 `CLAUDE.md` 的 `@STATE.md` 載入，再注入是重複。Codex 另設 `additionalContextLimit` |
-| `PreToolUse`（Bash） | 只擋 push 到 `main` / `master`／預設分支與 force push（先剝掉重導向與 `-o` 等帶值選項再解析） | 完全共用 |
-| `PreToolUse`（檔案工具） | 擋改 `docs/spec.md`（一律擋），以及碰 `.env` 與金鑰憑證檔；改 `AGENTS.md` 或 `docs/procedures/*.md` 分兩步（同一 session、同一組檔案計次）：第 1 次先擋，要 agent 想想有沒有更適合的位置（`docs/project-rules.md`、`STATE.md`、`DECISIONS.md`，或寫進 `QUESTIONS.md` 提議回提 kit）；第 2 次起 Claude 回 `ask` 由 user 在權限提示決定，Codex 不支援 `ask`，第 2 次仍擋並要 agent 用內建問答工具問 user，user 同意後第 3 次放行。兩次的理由都寫明：user 沒回答時，把預計改什麼、改到哪個檔寫進 `ROADMAP.md`〈待辦項目〉，這一輪不再動任何文檔 | 核心共用；Claude 取 `tool_input.file_path`（`Edit`／`Write`／`Read`），Codex 從 `apply_patch` 的 patch 文字解析路徑，差異集中在 `collab_adapters.py` |
-| `PostToolUse`＋`Stop`（收尾提醒） | 記下本 session 用檔案工具改過的檔（紀錄在 `.git/collab-close-round/`，不進工作樹）；結束回合時還有沒 commit 的就擋一次，提醒照 `docs/procedures/close-round.md` 收尾。已續跑過一次（`stop_hook_active`）或只是等背景工作時不擋；不 commit、不 push。shell 改的檔、中斷時的改動抓不到 | 核心共用；Claude 記 `Edit`／`Write`／`MultiEdit`／`NotebookEdit`，Codex 記 `apply_patch`。`Stop` 一律輸出 JSON |
-| git `pre-commit` | Markdown 不超過 32 KiB、`STATE.md` 不超過 6 KiB、`CLAUDE.md` 有匯入 `AGENTS.md` 與 `STATE.md`（擋 commit）；文件引用的路徑不存在（只警告） | 與 agent 無關，人與兩個 agent 都適用 |
+| `SessionStart` | `QUESTIONS.md` 有未答題（`## Q<編號>` 標題，程式碼區塊內的不算）時，要求開始本輪任務前先用內建問答工具全部問完，與本輪無關的也問，答案排進之後的工作；上下文壓縮（`compact`）時不注入。記下開工基線（HEAD 與當下未提交的檔，放在 git 目錄的 `collab-baseline`，同一 session 只記第一次）給 `Stop` 比對。只給 Codex：把 `STATE.md` 注入上下文，註明當輪要求優先、〈下一步〉不授權自動開工；超過 6 KiB 或〈目標〉〈下一步〉缺少、重複、空白時附警告 | 兩邊都裝（Claude 的 matcher 是 `startup\|resume\|clear\|compact`）。`STATE.md` 只注入給 Codex：Claude 已由 `CLAUDE.md` 的 `@STATE.md` 載入，再注入是重複。Codex 另設 `additionalContextLimit` |
+| `PreToolUse`（Bash） | push 到 `main` / `master`／預設分支與 force push 需要 user 同意（先剝掉重導向與 `-o` 等帶值選項再解析）；用 `file://` 開本機頁面擋下；跑全套測試（`docs/testing.md` 的 `<!-- collab:full-suite: 指令 -->` 清單，加上不帶範圍的 `pytest`、`npm test`、`cargo test`、`go test ./...`、`make test` 等）同一 session 同一指令第 1 次擋下，要 agent 確認本輪需要全套，再執行一次放行；Windows 上含反斜線的 `sed -i`／`perl -i` 第 1 次擋下，建議改用腳本檔或編輯工具 | 完全共用 |
+| `PreToolUse`（檔案工具） | 碰 `.env` 與金鑰憑證檔需要 user 同意。受保護檔分兩步（同一 session、同一組檔案計次）：kit 擁有的 `AGENTS.md`、`docs/procedures/*.md`，以及公開契約與介面規範 `docs/spec.md`、`DESIGN.md`。第 1 次擋下：規則檔要 agent 想想有沒有更適合的位置（`docs/project-rules.md`、`STATE.md`、`DECISIONS.md`，或寫進 `QUESTIONS.md` 提議回提 kit），契約檔要 agent 確認 user 已明確同意這次修改；理由另寫還沒問過 user 時的做法：不重試、不停下來等，在 `QUESTIONS.md` 開一題（`docs/spec.md`、`DESIGN.md` 另寫 `<檔名>.proposed.md`），先做不依賴它的工作，做完和其他題一起問。第 2 次起 Claude 回 `ask` 由 user 在權限提示決定；Codex 不支援 `ask`，第 2 次仍擋並說明 user 已在問答裡同意就再改一次，第 3 次放行 | 核心共用；Claude 取 `tool_input.file_path`（`Edit`／`Write`／`Read`），Codex 從 `apply_patch` 的 patch 文字解析路徑，差異集中在 `collab_adapters.py` |
+| `PostToolUse`＋`Stop`（收尾提醒） | 記下本 session 用檔案工具改過的檔（紀錄在 `.git/collab-close-round/`，不進工作樹）；shell 指令同一程式先失敗、後用不同指令成功時，記一筆成功方法候選到 `.git/collab-recipes/`（只記指令、平台、時間；冷審查時一起判斷要不要寫進 `docs/troubleshooting.md`；兩邊的結束碼欄位未實機驗證，拿不到就不記）；結束回合時還有沒 commit 的就擋一次，提醒照 `docs/procedures/close-round.md` 收尾。有開工基線時另列：開工後才變成未提交、不在檔案工具紀錄裡的檔（shell 或別的 session 改的），以及開工後 `ROADMAP.md`、`ROADMAP/` 新增的行（要 agent 逐條確認是否本輪該做）；這兩項同樣內容只提醒一次。`QUESTIONS.md` 有本 session 開工注入或先前提醒都沒列過的未答題時，也擋一次，要 agent 結束前用內建問答工具問完（每題同一 session 只提醒一次；按停止時不會問，下次開工由 `SessionStart` 補問）。已續跑過一次（`stop_hook_active`）或只是等背景工作時不擋；不 commit、不 push。中斷時的改動抓不到 | 核心共用；Claude 記 `Edit`／`Write`／`MultiEdit`／`NotebookEdit`，Codex 記 `apply_patch`。`Stop` 一律輸出 JSON |
+| git `pre-commit` | Markdown 不超過 32 KiB、`STATE.md` 不超過 6 KiB、`CLAUDE.md` 有匯入 `AGENTS.md` 與 `STATE.md`、產生區塊（`<!-- generated: 名稱 -->` 到 `<!-- /generated: 名稱 -->`）等於 `tools/gen/<名稱>.py` 的輸出（擋 commit）；文件引用的路徑不存在、產生腳本不存在（只警告） | 與 agent 無關，人與兩個 agent 都適用 |
 
-- 被擋時一律 `deny`（唯一例外：Claude 同一 session 第 2 次起改 `AGENTS.md`、`docs/procedures/*.md` 回 `ask`）：Codex 的 `PreToolUse` 不支援 `ask`（回 `ask` 會讓工具照樣執行）。理由要 agent 用內建問答工具問 user，由 user 自己執行。
-- `docs/spec.md` 被擋時，agent 改寫 `docs/spec.proposed.md`（不受擋），內容是修改後的完整內容，並在 `QUESTIONS.md` 開一題，由 user 自己套用。
+- 需要 user 同意的動作（push `main` / `master`／預設分支、force push、密鑰檔、受保護檔第 2 次起）：Claude 回 `ask`，user 在原生權限提示按允許後由 agent 執行。Codex 的 `PreToolUse` 不支援 `ask`（回 `ask` 會讓工具照樣執行），一律 `deny`：push 與密鑰檔要 agent 用內建問答工具問 user，user 同意後由 user 自己執行；受保護檔 user 在問答裡同意後，agent 再改一次即放行。
+- `docs/spec.md`、`DESIGN.md` 還沒取得同意時，agent 把修改後的完整內容寫進 `<檔名>.proposed.md`（不受擋），並在 `QUESTIONS.md` 開一題；user 同意後由 agent 改原檔。
 - 專案已明寫放行 push `main` / `master` 時加 `--allow-push-main`（force push 與檔案工具的保護仍擋；不能和 `--no-hooks` 併用）。
+- 停用：`--no-hooks` 只是這次不裝；要移除先前裝的 hook 用 `--remove-hooks`（拿掉兩份設定裡我們的項目、刪 `tools/hooks/` 的 kit 腳本與 kit 裝的 `pre-commit`，專案改過的先備份；之後重裝沿用不裝）。
+- 有沒有生效：每次 hook 觸發都把時間記進 `.git/collab-heartbeat/<agent>`；`python3 tools/hooks/collab_hook.py --health` 印出兩邊最後觸發時間，從沒觸發過印「未觸發」。安裝報告最後也會印一次。
 - Bash 的 `command` 若是陣列（有些 shell 工具版本如此）會逐項加引號接成字串再檢查；型別異常的輸入一律放行且不崩潰。
 - **不在 hook 範圍**（已實測會放行）：git 別名（`git -c alias.p=push p origin main`）、包在腳本或 `make` 目標裡的 push（`make deploy`）、直譯器內呼叫 git；另外 MCP 工具（例如 GitHub 的 `push_files`、`create_or_update_file`、`merge_pull_request` 可以不經 `git push` 直接動 `main` / `master`）不在 matcher 內，兩個 agent 都一樣。`/usr/bin/git push`、`git -C . push` 則會擋。Codex 若以 shell 包裝 `apply_patch`，官方頁面沒有說明這條路徑是否經過檔案保護。Claude Code 另有靜態的 `permissions.deny` 規則，比 hook 強（deny 優先、涵蓋 Bash 的 `cat`／`sed`／`tee`／重導向、解析 symlink、不會逾時放行），但刻意不用：兩邊要共用同一份核心、行為一致；有需要的專案可以自己加在 `.claude/settings.json` 的 `permissions.deny`。
 - 刻意不做：不用正規表示式去猜 Bash 指令會不會改檔或讀 `.env`（又誤擋又漏擋，而且 hook 本來就不是邊界）。Bash 讀 `.env`、改受保護檔不會被擋，靠規則約束；受保護檔只看檔案工具的路徑。
@@ -106,9 +109,9 @@ Codex 從專案根目錄往下，把沿途每一層的 `AGENTS.md`（含 `AGENTS
 
 ## 改規則的流程
 
-規則全文只有一份：`assets/claude-md-rules.md`。
+規則全文只有一份：`assets/agents-rules.md`。
 
-1. 在 kit 改 `assets/claude-md-rules.md` 或 `assets/procedures/`。
+1. 在 kit 改 `assets/agents-rules.md` 或 `assets/procedures/`。
 2. 跑測試。
 3. 對每個要更新的專案重跑 `install.sh`。比對 `.collab-kit-version` 可知哪些專案還沒更新。
 
@@ -117,7 +120,7 @@ Codex 從專案根目錄往下，把沿途每一層的 `AGENTS.md`（含 `AGENTS
 ## 測試
 
 ```bash
-bash tests/test_install.sh      # 安裝腳本；結尾會再跑一次 hook 測試
+bash tests/test_install.sh      # 只跑安裝腳本，不串接 hook 測試
 python3 tests/test_hooks.py     # 只跑 hook、pre-commit 與 hook 安裝
 ```
 

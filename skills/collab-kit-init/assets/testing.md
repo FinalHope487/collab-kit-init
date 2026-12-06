@@ -4,6 +4,10 @@
 
 用 `docs/project-rules.md` 裡的專案指令。紀錄照 `docs/procedures/verification.md`〈驗證原則與執行〉及 `docs/procedures/close-round.md`〈commit〉。
 
+會跑整個專案全套的指令，每個寫成一行下面這種註解（預覽時不顯示）。有裝 hook 時，agent 每個 session 第一次跑這條指令會被擋一次，要它確認本輪真的需要全套；不帶範圍的 `pytest`、`npm test`、`cargo test`、`go test ./...`、`make test` 已內建，不必列：
+
+<!-- collab:full-suite: <這裡換成全套指令> -->
+
 ## 測試分層
 
 - 快速測試：驗公開契約，以及共用程式碼改動可能造成的失敗。

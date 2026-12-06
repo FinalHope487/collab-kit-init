@@ -66,13 +66,18 @@ def hook(agent, payload, *extra):
     return done
 
 
-def decision(done):
-    """回傳 (結束碼, deny 的理由或 None)。"""
+def verdict(done):
+    """回傳 (permissionDecision 或 None＝放行, 理由)。"""
     if not done.stdout.strip():
-        return done.returncode, None
+        return None, None
     out = json.loads(done.stdout)["hookSpecificOutput"]
-    assert out["permissionDecision"] == "deny"
-    return done.returncode, out["permissionDecisionReason"]
+    assert out["permissionDecision"] in ("deny", "ask"), out
+    return out["permissionDecision"], out["permissionDecisionReason"]
+
+
+def decision(done):
+    """回傳 (結束碼, 擋下或交給 user 的理由；放行是 None)。deny 與 ask 都算沒放行。"""
+    return done.returncode, verdict(done)[1]
 
 
 def bash_payload(cwd, command):
@@ -84,13 +89,42 @@ class CoreHook(unittest.TestCase):
         self.repo = new_repo()
         self.addCleanup(shutil.rmtree, self.repo, True)
 
-    def test_session_start_injects_state_for_both_agents(self):
+    def test_session_start_injects_state_only_for_codex(self):
         with open(os.path.join(self.repo, "STATE.md"), "w", encoding="utf-8") as f:
             f.write("# 現況\n目標：試試看\n")
+        done = hook("codex", {"hook_event_name": "SessionStart", "cwd": self.repo, "source": "startup"})
+        self.assertEqual(done.returncode, 0)
+        self.assertIn("目標：試試看", done.stdout)
+        # Claude 已由 CLAUDE.md 的 @STATE.md 載入，不重複注入
+        done = hook("claude", {"hook_event_name": "SessionStart", "cwd": self.repo, "source": "startup"})
+        self.assertEqual((done.returncode, done.stdout), (0, ""))
+
+    def write_questions(self, text):
+        with open(os.path.join(self.repo, "QUESTIONS.md"), "w", encoding="utf-8") as f:
+            f.write(text)
+
+    def test_session_start_asks_all_unanswered_questions_for_both_agents(self):
+        self.write_questions("# 待決問題\n\n寫法範例：\n\n```\n## Q9 · 範例不是題\n```\n\n"
+                             "## Q1 · 要不要換資料庫\n\n**為什麼有這題**：x\n\n## Q2 · 與本輪無關的舊題\n")
         for agent in ("claude", "codex"):
-            done = hook(agent, {"hook_event_name": "SessionStart", "cwd": self.repo, "source": "startup"})
-            self.assertEqual(done.returncode, 0)
-            self.assertIn("目標：試試看", done.stdout)
+            for source in ("startup", "resume", "clear"):
+                done = hook(agent, {"hook_event_name": "SessionStart", "cwd": self.repo, "source": source})
+                self.assertEqual(done.returncode, 0, done.stderr)
+                self.assertIn("QUESTIONS.md 有 2 題未答", done.stdout, (agent, source))
+                self.assertIn("Q1 · 要不要換資料庫", done.stdout)
+                self.assertIn("Q2 · 與本輪無關的舊題", done.stdout)
+                self.assertNotIn("Q9", done.stdout)  # code fence 裡的範例不算
+                self.assertIn("問答工具", done.stdout)
+                self.assertIn("無關的題也要問", done.stdout)
+                self.assertIn("不在本輪做", done.stdout)
+            # 上下文壓縮是同一輪的延續：不重新要求提問
+            done = hook(agent, {"hook_event_name": "SessionStart", "cwd": self.repo, "source": "compact"})
+            self.assertNotIn("QUESTIONS.md 有", done.stdout, agent)
+
+    def test_session_start_without_questions_says_nothing_about_them(self):
+        self.write_questions("# 待決問題\n\n沒有題。\n")
+        done = hook("claude", {"hook_event_name": "SessionStart", "cwd": self.repo, "source": "startup"})
+        self.assertEqual((done.returncode, done.stdout), (0, ""))
 
     def test_session_start_warns_when_state_breaks_the_template(self):
         path = os.path.join(self.repo, "STATE.md")
@@ -242,6 +276,21 @@ class CoreHook(unittest.TestCase):
         self.assertIn("user", reason)
         self.assertIn("問答工具", reason)
 
+    def test_consent_actions_ask_on_claude_and_deny_on_codex(self):
+        env_file = {"hook_event_name": "PreToolUse", "cwd": self.repo, "tool_name": "Read",
+                    "tool_input": {"file_path": os.path.join(self.repo, ".env")}}
+        cases = [bash_payload(self.repo, "git push origin main"), bash_payload(self.repo, "git push --force origin x"), env_file]
+        for payload in cases:
+            # Claude：原生權限提示，user 按允許就由 agent 執行，不要 user 自己貼指令
+            kind, reason = verdict(hook("claude", payload))
+            self.assertEqual(kind, "ask", payload)
+            self.assertIn("權限提示", reason)
+            self.assertNotIn("由 user 自己", reason)
+        for payload in cases[:2]:
+            kind, reason = verdict(hook("codex", payload))
+            self.assertEqual(kind, "deny", payload)  # Codex 不支援 ask：照舊
+            self.assertIn("由 user 自己執行", reason)
+
     def test_claude_file_tools(self):
         cases = [
             ("Edit", "docs/spec.md", True),
@@ -266,6 +315,54 @@ class CoreHook(unittest.TestCase):
             _, reason = decision(hook("claude", payload))
             self.assertEqual(reason is not None, expect_deny, (tool, path))
 
+    def shell(self, agent, command, session="s1"):
+        payload = dict(bash_payload(self.repo, command), session_id=session)
+        done = hook(agent, payload)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return verdict(done)
+
+    def test_full_suite_is_denied_once_per_session_and_command(self):
+        for agent in ("claude", "codex"):
+            for command in ("pytest -q", "python3 -m pytest", "npm test", "npm run test", "cargo test", "go test ./...",
+                            "make test", "cd sub && pytest", 'bash -c "pytest -x"'):
+                kind, reason = self.shell(agent, command, session=agent)
+                self.assertEqual(kind, "deny", (agent, command))
+                self.assertIn("全套", reason)
+                self.assertIn("再執行一次會放行", reason)
+                self.assertEqual(self.shell(agent, command, session=agent), (None, None), (agent, command))
+            # 其他 session 重新提醒一次
+            self.assertEqual(self.shell(agent, "pytest -q", session=agent + "-2")[0], "deny")
+
+    def test_focused_tests_and_missing_session_are_not_denied(self):
+        for command in ("pytest tests/test_a.py", "pytest -k parse", "python -m pytest --lf", "npm test -- foo",
+                        "cargo test parser", "go test ./pkg/...", "pytest tests/ -q", "python3 tests/test_hooks.py CoreHook"):
+            self.assertEqual(self.shell("claude", command), (None, None), command)
+        done = hook("claude", bash_payload(self.repo, "pytest -q"))  # 沒有 session_id：無法只擋一次，放行
+        self.assertEqual((done.returncode, done.stdout), (0, ""))
+
+    def test_full_suite_commands_listed_in_testing_md(self):
+        os.makedirs(os.path.join(self.repo, "docs"))
+        with open(os.path.join(self.repo, "docs", "testing.md"), "w", encoding="utf-8") as f:
+            f.write("# 測試政策\n\n<!-- collab:full-suite: bash tests/test_install.sh -->\n"
+                    "<!-- collab:full-suite: python3 tests/test_hooks.py -->\n")
+        self.assertEqual(self.shell("claude", "bash tests/test_install.sh")[0], "deny")
+        self.assertEqual(self.shell("claude", "python tests/test_hooks.py -v")[0], "deny")  # 只差旗標
+        self.assertEqual(self.shell("claude", "python3 tests/test_hooks.py CoreHook"), (None, None))  # 已聚焦
+        self.assertEqual(self.shell("claude", "bash tests/other.sh"), (None, None))
+
+    def test_windows_in_place_sed_with_backslash_is_denied_once(self):
+        command = "sed -i 's/a\\\\b/c/' file.txt"
+        kind, reason = self.shell("claude", command, session="w")
+        if os.name == "nt":
+            self.assertEqual(kind, "deny")
+            self.assertIn("Python 腳本", reason)
+            self.assertEqual(self.shell("claude", command, session="w"), (None, None))
+            self.assertEqual(self.shell("codex", "perl -pi -e 's/\\\\n/x/' f", session="w")[0], "deny")
+        else:
+            self.assertIsNone(kind)
+        for safe in ("sed -i s/a/b/ file.txt", "sed 's/a\\\\b/c/' file.txt", "grep -n 'a\\\\b' file.txt"):
+            self.assertEqual(self.shell("claude", safe, session="w2"), (None, None), safe)
+
     def rules_attempt(self, agent, session="s1", path="AGENTS.md"):
         """回傳 (permissionDecision 或 None＝放行, 理由)。"""
         if agent == "claude":
@@ -285,9 +382,11 @@ class CoreHook(unittest.TestCase):
             for agent in ("claude", "codex"):
                 verdict, reason = self.rules_attempt(agent, session=agent + path, path=path)
                 self.assertEqual(verdict, "deny", (agent, path))
-                for home in ("docs/project-rules.md", "STATE.md", "DECISIONS.md", "QUESTIONS.md", "ROADMAP.md"):
+                for home in ("docs/project-rules.md", "STATE.md", "DECISIONS.md", "QUESTIONS.md"):
                     self.assertIn(home, reason, (agent, path, home))
-                self.assertIn("再試一次", reason)
+                self.assertIn("再改一次", reason)
+                self.assertIn("不要為這件事停下來等 user", reason)  # 記題後繼續做，不在任務中途卡住
+                self.assertNotIn("不再動", reason)
                 self.assertIn(path, reason)
 
     def test_rules_second_attempt_claude_asks(self):
@@ -295,7 +394,7 @@ class CoreHook(unittest.TestCase):
         verdict, reason = self.rules_attempt("claude", session="c")
         self.assertEqual(verdict, "ask")
         self.assertIn("重裝會被覆寫", reason)
-        self.assertIn("ROADMAP.md", reason)
+        self.assertIn("拒絕就不改", reason)  # 這段顯示在 user 的權限提示裡，不放給 agent 的指示
         self.assertEqual(self.rules_attempt("claude", session="c")[0], "ask")  # 第 3 次起仍交給 user
 
     def test_rules_codex_asks_user_then_allows_third_attempt(self):
@@ -304,7 +403,7 @@ class CoreHook(unittest.TestCase):
         self.assertEqual(verdict, "deny")
         self.assertIn("問答工具", reason)
         self.assertIn("再改一次即放行", reason)
-        self.assertIn("ROADMAP.md", reason)
+        self.assertIn("QUESTIONS.md", reason)  # 還沒問過時照樣記題、不中途等
         self.assertEqual(self.rules_attempt("codex", session="x"), (None, None))
 
     def test_rules_count_per_file(self):
@@ -313,12 +412,22 @@ class CoreHook(unittest.TestCase):
         # 對 AGENTS.md 的第 2 次不會讓程序檔跳過第 1 次的重想
         self.assertEqual(self.rules_attempt("claude", session="s", path="docs/procedures/questions.md")[0], "deny")
 
-    def test_spec_is_never_two_step(self):
-        for agent in ("claude", "codex"):
-            for _ in range(3):
-                verdict, reason = self.rules_attempt(agent, session="spec" + agent, path="docs/spec.md")
-                self.assertEqual(verdict, "deny")
-                self.assertIn("spec.proposed.md", reason)
+    def test_contract_files_use_the_same_gate_as_rules_files(self):
+        for path in ("docs/spec.md", "DESIGN.md"):
+            for agent in ("claude", "codex"):
+                session = agent + path
+                kind, reason = self.rules_attempt(agent, session=session, path=path)
+                self.assertEqual(kind, "deny", (agent, path))
+                self.assertIn("明確批准", reason)
+                self.assertIn(".proposed.md", reason)  # user 沒同意時照舊寫提案檔
+                self.assertIn("QUESTIONS.md", reason)
+                second = self.rules_attempt(agent, session=session, path=path)
+                if agent == "claude":
+                    self.assertEqual(second[0], "ask", path)
+                else:
+                    self.assertEqual(second[0], "deny", path)
+                    self.assertIn("問答工具", second[1])
+                    self.assertEqual(self.rules_attempt(agent, session=session, path=path), (None, None))
 
     def test_rules_counts_per_session_and_stays_out_of_work_tree(self):
         self.rules_attempt("claude", session="a")
@@ -335,13 +444,17 @@ class CoreHook(unittest.TestCase):
         for agent in ("claude", "codex"):
             verdict, reason = self.rules_attempt(agent, session="s1")
             self.assertEqual(verdict, "deny", agent)
-            self.assertIn("由 kit 擁有", reason)
+            self.assertIn("受保護", reason)
 
-    def test_patch_touching_agents_md_and_spec_still_denies_for_spec(self):
+    def test_patch_touching_agents_md_and_spec_is_one_gate_for_both(self):
         self.rules_attempt("codex", session="s1")
+        self.rules_attempt("codex", session="s1")  # user 已同意改 AGENTS.md，不會順帶放行 spec
         text = "*** Begin Patch\n*** Update File: AGENTS.md\n@@\n-a\n+b\n*** Update File: docs/spec.md\n@@\n-a\n+b\n*** End Patch"
         payload = {"hook_event_name": "PreToolUse", "cwd": self.repo, "session_id": "s1", "tool_name": "apply_patch", "tool_input": {"command": text}}
-        _, reason = decision(hook("codex", payload))
+        kind, reason = verdict(hook("codex", payload))
+        self.assertEqual(kind, "deny")
+        self.assertIn("docs/project-rules.md", reason)  # 規則檔的重想
+        self.assertIn("明確批准", reason)  # 契約檔的批准
         self.assertIn("spec.proposed.md", reason)
 
     def test_codex_apply_patch(self):
@@ -431,7 +544,7 @@ class CoreHook(unittest.TestCase):
         git(d, "init", "-q", "-b", "dev")
         with open(os.path.join(d, "STATE.md"), "w", encoding="utf-8") as f:
             f.write("中文內容\n")
-        done = hook("claude", {"hook_event_name": "SessionStart", "cwd": d})
+        done = hook("codex", {"hook_event_name": "SessionStart", "cwd": d})
         self.assertIn("中文內容", done.stdout)
         _, reason = decision(hook("claude", bash_payload(d, "git push origin dev")))
         self.assertIsNone(reason)
@@ -496,6 +609,131 @@ class CloseRound(unittest.TestCase):
         self.assertIn("docs/procedures/close-round.md", reason)
         self.assertIsNone(self.stop(stop_hook_active=True))
         self.assertIsNone(self.stop(background_tasks=[{"id": "x"}]))
+
+    def start(self, agent="claude", session="s1"):
+        done = hook(agent, {"hook_event_name": "SessionStart", "cwd": self.repo, "session_id": session, "source": "startup"})
+        self.assertEqual(done.returncode, 0, done.stderr)
+
+    def test_files_changed_by_shell_after_start_are_listed_once(self):
+        self.write("before.txt", "dirty before start\n")
+        self.start()
+        self.write("a.txt", "changed by shell\n")  # 沒經過檔案工具
+        reason = self.stop()
+        self.assertIn("a.txt", reason)
+        self.assertNotIn("before.txt", reason)  # 開工前就沒提交的不算本 session
+        self.assertIn("shell", reason)
+        self.assertIsNone(self.stop())  # 同樣內容只提醒一次
+        self.write("c.txt", "new\n")
+        self.assertIn("c.txt", self.stop())  # 內容變了再提醒
+        self.assertEqual(git(self.repo, "status", "--porcelain", "--", ".git").strip(), "")
+
+    def test_roadmap_lines_added_after_start_are_questioned(self):
+        self.write("ROADMAP.md", "# ROADMAP\n\n- 舊項目\n")
+        commit_all(self.repo, "roadmap")
+        self.start(agent="codex")
+        self.write("ROADMAP.md", "# ROADMAP\n\n- 舊項目\n- 新發現的問題，下一輪再修\n")
+        commit_all(self.repo, "記進 ROADMAP")  # 已 commit 的新增行也算
+        reason = self.stop(agent="codex")
+        self.assertIn("新發現的問題，下一輪再修", reason)
+        self.assertNotIn("舊項目", reason)
+        self.assertIn("本輪做完", reason)
+        self.assertIsNone(self.stop(agent="codex"))
+
+    def test_questions_new_in_this_session_are_asked_before_ending(self):
+        self.write("QUESTIONS.md", "# 待決問題\n\n## Q1 · 開工前就有的題\n")
+        commit_all(self.repo, "q1")
+        for agent in ("claude", "codex"):
+            session = "q-" + agent
+            self.start(agent=agent, session=session)  # Q1 已在開工時列給 user
+            self.assertIsNone(self.stop(agent=agent, session=session))
+        self.write("QUESTIONS.md", "# 待決問題\n\n## Q1 · 開工前就有的題\n\n## Q2 · 本輪新開的題\n")
+        commit_all(self.repo, "q2")
+        for agent in ("claude", "codex"):
+            session = "q-" + agent
+            reason = self.stop(agent=agent, session=session)
+            self.assertIn("Q2 · 本輪新開的題", reason, agent)
+            self.assertNotIn("Q1", reason, agent)
+            self.assertIn("問答工具", reason)
+            self.assertIsNone(self.stop(agent=agent, session=session))  # 每題同一 session 只提醒一次
+        # 沒有開工紀錄的 session（例如 hook 中途才裝）：未答題全部列出一次
+        self.assertIn("Q1", self.stop(session="fresh"))
+        self.assertIsNone(self.stop(session="fresh", stop_hook_active=True))
+
+    def shell(self, command, code, agent="claude", session="s1", key="exit_code"):
+        payload = {"hook_event_name": "PostToolUse", "cwd": self.repo, "session_id": session,
+                   "tool_name": "Bash", "tool_input": {"command": command}}
+        if code is not None:
+            payload["tool_response"] = {key: code, "stdout": "很長的輸出不會被存"}
+        done = hook(agent, payload)
+        self.assertEqual((done.returncode, done.stdout), (0, ""), done.stderr)
+
+    def recipes(self):
+        base = os.path.join(self.repo, ".git", "collab-recipes")
+        if not os.path.isdir(base):
+            return []
+        out = []
+        for name in sorted(os.listdir(base)):
+            with open(os.path.join(base, name), encoding="utf-8") as f:
+                out.append(json.load(f))
+        return out
+
+    def test_failed_then_different_success_records_one_candidate(self):
+        for agent in ("claude", "codex"):
+            self.shell("cd tests && pytest -q", 1, agent=agent, session=agent)
+            self.shell("cd tests && PYTHONUTF8=1 pytest -q", 0, agent=agent, session=agent)
+        found = self.recipes()
+        self.assertEqual(len(found), 2, found)
+        self.assertEqual({r["program"] for r in found}, {"pytest"})
+        self.assertTrue(all(r.get("time") and r.get("platform") for r in found), found)
+        self.assertIn("PYTHONUTF8=1", found[0]["succeeded"])
+        self.assertNotIn("很長的輸出", json.dumps(found, ensure_ascii=False))
+        self.assertEqual(git(self.repo, "status", "--porcelain").strip(), "")  # 不進工作樹
+
+    def test_retry_of_same_command_or_unknown_exit_code_records_nothing(self):
+        self.shell("npm test", 1)
+        self.shell("npm test", 0)  # 原指令重跑成功：沒有新方法
+        self.shell("make build", 2, key="status")  # 認不得的欄位：不知道結束碼就不記
+        self.shell("make build CC=clang", 0, key="status")
+        self.shell("cargo test", None)
+        self.shell("cargo test --offline", None)
+        self.assertEqual(self.recipes(), [])
+
+    def health(self):
+        done = run(["python3", CORE, "--health", "--project", self.repo])
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return done.stdout
+
+    def test_health_reports_last_trigger_per_agent(self):
+        out = self.health()
+        self.assertIn("claude：未觸發", out)
+        self.assertIn("codex：未觸發", out)
+        self.stop(agent="codex")
+        out = self.health()
+        self.assertIn("claude：未觸發", out)
+        self.assertRegex(out, r"codex：最後觸發 \d{4}-\d{2}-\d{2} .* Stop")
+        self.assertEqual(git(self.repo, "status", "--porcelain").strip(), "")
+
+    def test_docs_layout_reads_project_docs_under_docs(self):
+        self.write(".collab-kit-manifest", "# collab-kit-init 安裝清單\n# option: hooks=1 design=0 allow-push-main=0 layout=docs\n")
+        self.write("docs/STATE.md", "docs 底下的現況\n")
+        self.write("docs/QUESTIONS.md", "# 待決問題\n\n## Q1 · docs 底下的題\n")
+        self.write("docs/ROADMAP.md", "# ROADMAP\n\n- 舊項目\n")
+        commit_all(self.repo, "docs layout")
+        done = hook("codex", {"hook_event_name": "SessionStart", "cwd": self.repo, "session_id": "d", "source": "startup"})
+        self.assertIn("docs 底下的現況", done.stdout)
+        self.assertIn("Q1 · docs 底下的題", done.stdout)
+        self.write("docs/ROADMAP.md", "# ROADMAP\n\n- 舊項目\n- docs 底下新加的待辦\n")
+        self.assertIn("docs 底下新加的待辦", self.stop(agent="codex", session="d"))
+
+    def test_baseline_is_kept_from_the_first_start_of_the_session(self):
+        self.start()
+        self.write("a.txt", "changed\n")
+        self.start()  # resume／clear 等再觸發 SessionStart：不重記基線
+        self.assertIn("a.txt", self.stop())
+
+    def test_no_baseline_means_only_the_edit_tool_reminder(self):
+        self.write("a.txt", "changed by shell\n")
+        self.assertIsNone(self.stop(session="never-started"))
 
     def test_both_agents(self):
         for agent in ("claude", "codex"):
@@ -690,11 +928,13 @@ class Merge(unittest.TestCase):
         cj, xj = json.load(open(c)), json.load(open(x))
         self.assertNotIn("additionalContextLimit", json.dumps(cj))
         self.assertEqual(xj["hooks"]["SessionStart"][0]["hooks"][0]["additionalContextLimit"], 6000)
-        # Claude 已由 CLAUDE.md 載入 STATE.md，不裝 SessionStart；Codex 四個都裝
-        self.assertEqual(sorted(cj["hooks"]), ["PostToolUse", "PreToolUse", "Stop"])
+        # 兩邊四個都裝（Claude 的 SessionStart 只問待答題、記基線，STATE.md 由 collab_hook.py 依 --agent 只注入給 Codex）
+        self.assertEqual(sorted(cj["hooks"]), ["PostToolUse", "PreToolUse", "SessionStart", "Stop"])
         self.assertEqual(sorted(xj["hooks"]), ["PostToolUse", "PreToolUse", "SessionStart", "Stop"])
-        self.assertEqual(xj["hooks"]["PostToolUse"][0]["matcher"], "apply_patch")
+        self.assertEqual(cj["hooks"]["SessionStart"][0]["matcher"], xj["hooks"]["SessionStart"][0]["matcher"])
+        self.assertEqual(xj["hooks"]["PostToolUse"][0]["matcher"], "^(?:apply_patch|Bash|PowerShell)$")
         self.assertIn("NotebookEdit", cj["hooks"]["PostToolUse"][0]["matcher"])
+        self.assertIn("Bash", cj["hooks"]["PostToolUse"][0]["matcher"])
         for doc in (cj, xj):
             for groups in doc["hooks"].values():
                 for g in groups:
@@ -711,7 +951,9 @@ class Merge(unittest.TestCase):
         json.dump(original, open(t, "w"))
         self.merge(t, "claude", "apply")
         data = json.load(open(t))["hooks"]
-        self.assertNotIn("SessionStart", data)  # 舊的 SessionStart 是我們的，Claude 不再裝，移除後刪鍵
+        self.assertEqual(len(data["SessionStart"]), 1)  # 舊的那筆是我們的：換成新的，不重複
+        self.assertIn("--agent claude", data["SessionStart"][0]["hooks"][0]["command"])
+        self.assertNotIn("x tools/hooks", json.dumps(data["SessionStart"]))
         self.assertEqual(data["Notification"], [user_note])  # 不是我們的事件，命令含相同字串也不動
         self.assertEqual(data["Stop"][0], user_stop)  # 使用者自己的 Stop 保留，我們的接在後面
         self.assertEqual(len(data["Stop"]), 2)
@@ -787,6 +1029,42 @@ class DocCheck(unittest.TestCase):
         done = run(["python3", os.path.join(repo, "tools", "hooks", "doc_check.py")], cwd=repo, env=env)
         self.assertEqual(done.returncode, 0, done.stderr)
 
+    def generator(self, name, output):
+        path = os.path.join(self.repo, "tools", "gen", name + ".py")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("import sys\nsys.stdout.write(%r)\n" % output)
+
+    def test_generated_block_up_to_date_passes(self):
+        self.generator("tests", "- `pytest -q`\n")
+        self.write("STATE.md", "## 測試\n\n<!-- generated: tests -->\n- `pytest -q`\n<!-- /generated: tests -->\n")
+        done = self.check()
+        self.assertEqual(done.returncode, 0, done.stderr)
+
+    def test_stale_generated_block_blocks_commit(self):
+        self.generator("tests", "- `pytest -q`\n")
+        self.write("STATE.md", "<!-- generated: tests -->\n- `npm test`\n<!-- /generated: tests -->\n")
+        done = self.check()
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("產生區塊 tests 過期", done.stderr)
+        self.assertIn("--write", done.stderr)
+
+    def test_generated_block_without_script_only_warns(self):
+        self.write("STATE.md", "<!-- generated: nothing -->\nx\n<!-- /generated: nothing -->\n")
+        done = self.check()
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("找不到", done.stderr)
+
+    def test_failing_generator_blocks_commit(self):
+        path = os.path.join(self.repo, "tools", "gen", "boom.py")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("raise SystemExit('壞了')\n")
+        self.write("notes.md", "<!-- generated: boom -->\nx\n<!-- /generated: boom -->\n")
+        done = self.check()
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("boom", done.stderr)
+
     def test_oversize_markdown(self):
         self.write("notes.md", "a" * (32 * 1024 + 1))
         done = self.check()
@@ -828,6 +1106,17 @@ class DocCheck(unittest.TestCase):
         self.assertEqual(done.returncode, 1)
         self.assertIn("@AGENTS.md", done.stderr)
 
+    def test_claude_md_imports_are_checked_in_the_staged_version(self):
+        self.write("AGENTS.md", "規則\n")
+        self.write("CLAUDE.md", "@AGENTS.md\n")
+        with open(os.path.join(self.repo, "CLAUDE.md"), "a", encoding="utf-8") as f:
+            f.write("@STATE.md\n")  # 工作目錄補好了，但沒有 git add：commit 裡仍缺
+        done = self.check()
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("@STATE.md", done.stderr)
+        git(self.repo, "add", "CLAUDE.md")
+        self.assertEqual(self.check().returncode, 0)
+
     def test_only_staged_files_are_checked(self):
         with open(os.path.join(self.repo, "big.md"), "w") as f:
             f.write("a" * (40 * 1024))
@@ -845,7 +1134,8 @@ class InstallWithHooks(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.repo, True)
 
     def install(self, *extra, repo=None):
-        return run(["bash", INSTALL, "--project", repo or self.repo] + list(extra))
+        layout = [] if "--layout" in extra else ["--layout", "root"]  # 這組測試沿用根目錄配置；docs 配置另測
+        return run(["bash", INSTALL, "--project", repo or self.repo] + layout + list(extra))
 
     def snapshot(self, root=None):
         root = root or self.repo
@@ -909,22 +1199,27 @@ class InstallWithHooks(unittest.TestCase):
         self.install("--with-hooks")
         with open(os.path.join(self.repo, "STATE.md"), "w", encoding="utf-8") as f:
             f.write("安裝後的現況\n")
+        with open(os.path.join(self.repo, "QUESTIONS.md"), "a", encoding="utf-8") as f:
+            f.write("\n## Q1 · 裝完後的題\n")
         for rel, agent, event_tool in ((".claude/settings.json", "claude", "Bash"), (".codex/hooks.json", "codex", "Bash")):
             hooks = json.load(open(os.path.join(self.repo, rel)))["hooks"]
             env = dict(os.environ)
             env.pop("CLAUDE_PROJECT_DIR", None)
             if agent == "claude":
                 env["CLAUDE_PROJECT_DIR"] = self.repo
-                self.assertNotIn("SessionStart", hooks)
-            else:
-                start = hooks["SessionStart"][0]["hooks"][0]["command"]
-                done = run(["sh", "-c", start], stdin=json.dumps({"hook_event_name": "SessionStart", "cwd": self.repo}), cwd=self.repo, env=env)
+            start = hooks["SessionStart"][0]["hooks"][0]["command"]
+            done = run(["sh", "-c", start], stdin=json.dumps({"hook_event_name": "SessionStart", "cwd": self.repo, "session_id": agent}), cwd=self.repo, env=env)
+            self.assertIn("Q1 · 裝完後的題", done.stdout, agent)
+            if agent == "codex":
                 self.assertIn("安裝後的現況", done.stdout, agent)
+            else:
+                self.assertNotIn("安裝後的現況", done.stdout)
             pre = hooks["PreToolUse"][0]["hooks"][0]["command"]
             done = run(["sh", "-c", pre], stdin=json.dumps(bash_payload(self.repo, "git push --force origin x")), cwd=self.repo, env=env)
             self.assertIsNotNone(decision(done)[1], agent)
             stop = hooks["Stop"][0]["hooks"][0]["command"]
             done = run(["sh", "-c", stop], stdin=json.dumps({"hook_event_name": "Stop", "cwd": self.repo, "session_id": agent}), cwd=self.repo, env=env)
+            # 開工已把 Q1 列給 user：結束時不重複提醒
             self.assertEqual((done.returncode, json.loads(done.stdout)), (0, {}), (agent, done.stderr))
 
     def test_allow_push_main_flag_reaches_both_configs(self):
@@ -944,6 +1239,14 @@ class InstallWithHooks(unittest.TestCase):
         self.assertEqual(self.snapshot(), before)
         self.assertFalse(os.path.exists(os.path.join(self.repo, ".git", "hooks", "pre-commit")))
         self.assertIn(".claude/settings.json", done.stdout)
+
+    def test_remove_leaves_settings_without_hooks_untouched(self):
+        target = os.path.join(self.repo, "plain.json")
+        with open(target, "w", encoding="utf-8") as f:
+            f.write('{"permissions": {"allow": ["Bash(ls)"]}}\n')
+        done = run(["python3", MERGE, "--target", target, "--agent", "claude", "--remove", "--apply"])
+        self.assertEqual((done.returncode, done.stdout.strip()), (0, "unchanged"), done.stderr)
+        self.assertFalse(os.path.exists(target + ".bak"))
 
     def test_existing_settings_are_merged_with_bak(self):
         os.makedirs(os.path.join(self.repo, ".claude"))

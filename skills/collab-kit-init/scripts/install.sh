@@ -7,19 +7,28 @@ set -euo pipefail
 
 SKILL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ASSETS="$SKILL_DIR/assets"
-RULES_SRC="$ASSETS/claude-md-rules.md"
+RULES_SRC="$ASSETS/agents-rules.md"
 MERGE_HOOKS="$SKILL_DIR/scripts/merge_hooks.py"
+PLAN_PY="$SKILL_DIR/scripts/plan.py"
 
 PROJECT="$PWD"
 DRY=0
-WITH_HOOKS=1
-WITH_DESIGN=0
-ALLOW_PUSH_MAIN=0
+# 安裝選項：空字串＝本次沒指定，依序沿用 .collab-kit-manifest 記的上次選項、再退回預設（hook 裝、design 不裝、不放行 push main）
+WITH_HOOKS=""
+WITH_DESIGN=""
+ALLOW_PUSH_MAIN=""
+LAYOUT=""
+REMOVE_HOOKS=0
+PLAN_FILE=""
 BACKUP_DIR=""
 
 usage() {
   cat <<'USAGE'
-用法: install.sh [--project DIR] [--dry-run] [--backup-dir DIR] [--no-hooks | --allow-push-main] [--with-design]
+用法: install.sh [--project DIR] [--dry-run] [--backup-dir DIR] [--no-hooks | --with-hooks | --remove-hooks]
+                  [--allow-push-main | --no-allow-push-main] [--with-design | --no-design] [--layout root|docs] [--plan FILE]
+
+  安裝選項（hook、design、allow-push-main、layout）記在 .collab-kit-manifest；重裝時沒指定的選項沿用上次，第一次安裝用預設。
+  報告開頭會列出每個選項的值與來源（本次指定／沿用上次／預設）。
 
   --project DIR   專案根目錄（預設：目前工作目錄）
   --dry-run       只印出會做什麼，不寫檔
@@ -29,12 +38,22 @@ usage() {
   預設會安裝 agent hook 與 git pre-commit（--project 必須是 git 專案的頂層目錄、要有 python3）：
                     tools/hooks/、.claude/settings.json 與 .codex/hooks.json 的 hooks 區塊（冪等合併，舊檔留 .bak）、
                     git 的 pre-commit（已有別人的 hook 就不覆蓋）。裝了哪些 hook 會列在報告〈安裝的 hook〉
-  --no-hooks      不裝 hook 與 pre-commit（非 git 專案、或 user 不要 hook 時用）
-  --with-hooks    舊參數，現在等同預設，保留相容
+  --no-hooks      不裝 hook 與 pre-commit（非 git 專案、或 user 不要 hook 時用）。已裝的 hook 不移除，報告會列出
+  --remove-hooks  移除先前裝的 hook：兩份設定裡命令含 tools/hooks/collab_hook.py 的項目、tools/hooks/ 的三個 kit 腳本
+                  （專案改過的先備份）、kit 裝的 git pre-commit（內容和 kit 版不同時先備份）。之後的重裝沿用「不裝」。
+                  只在 user 明說要移除 hook 時用；不能和 --with-hooks、--allow-push-main 併用
+  --with-hooks    裝 hook（第一次安裝的預設；上次用 --no-hooks 時要裝就加這個）
   --allow-push-main  專案已明寫放行 push main / master 時，hook 不擋 push main / master（force push 與密鑰檔仍擋）；
                     不能和 --no-hooks 併用
+  --no-allow-push-main  取消上次的 --allow-push-main
   --with-design   有使用者介面的專案加：另建 DESIGN.md（介面設計規範）、docs/uiux-exploration.md（上限探索流程）、
                   docs/uiux-resources.md（外部資源索引）。專案擁有：缺才建、已存在不覆蓋；不加則完全不碰這三個檔
+  --no-design     取消上次的 --with-design（已建的檔不動）
+  --layout root|docs  專案文件（STATE.md、DECISIONS.md、QUESTIONS.md、ROADMAP.md、ROADMAP/、DESIGN.md）放在根目錄或 docs/。
+                  沒指定時：清單記過就沿用；專案根目錄已有這些檔或已裝過 kit 就用 root；全新專案用 docs。
+                  裝過之後不能切換（腳本不搬既有檔）
+  --plan FILE     照 plan.py 產生的計畫安裝：先重算，產生計畫後專案或 kit 有變就中止（結束碼 3）；
+                  計畫判為 keep-local（只有專案改過）與 conflict（兩邊都改）的 kit 檔不覆寫，留給 user 決定
 
 規則檔：一律寫進 AGENTS.md（內容不同時舊檔留成 AGENTS.md.bak；.bak 已存在就依序用 .bak.1、.bak.2，不覆蓋）。
 預檢：CLAUDE.md 或 AGENTS.md 是 symlink、兩者是同一個檔、任何要寫的檔是目錄或斷掉的 symlink、
@@ -45,9 +64,9 @@ CLAUDE.md：不存在就新建成 `@AGENTS.md` 與 `@STATE.md` 兩行；已有 `
 docs/procedures/ 每次整份覆寫。
 .collab-kit-manifest：列出 kit 擁有的檔與內容雜湊（md5，去 CR）。舊清單裡有、kit 已不再出貨的檔回報成「孤兒」
 （分內容未改／已改），腳本不刪；清單本身不算進版本戳。
-其餘檔案缺就建，已存在不覆蓋：
-  QUESTIONS.md / STATE.md / DECISIONS.md / docs/spec.md / docs/plans/README.md /
-  ROADMAP.md / ROADMAP/later.md / ROADMAP/parked.md /
+其餘檔案缺就建，已存在不覆蓋（layout=docs 時前兩行的檔放在 docs/ 底下，模板裡提到它們的反引號路徑也加上 docs/）：
+  QUESTIONS.md / STATE.md / DECISIONS.md / ROADMAP.md / ROADMAP/later.md / ROADMAP/parked.md /
+  docs/spec.md / docs/plans/README.md /
   docs/project-rules.md / docs/testing.md / docs/cold-review.md /
   tools/outline.py；docs/procedures/ 每次整份覆寫，並寫 .collab-kit-version
 USAGE
@@ -60,17 +79,59 @@ while [ $# -gt 0 ]; do
     --with-hooks) WITH_HOOKS=1; shift ;;
     --no-hooks) WITH_HOOKS=0; shift ;;
     --with-design) WITH_DESIGN=1; shift ;;
+    --no-design) WITH_DESIGN=0; shift ;;
+    --remove-hooks) REMOVE_HOOKS=1; shift ;;
+    --layout)
+      LAYOUT="${2:?--layout 需要 root 或 docs}"; shift 2
+      case "$LAYOUT" in root|docs) ;; *) echo "--layout 只接受 root 或 docs" >&2; exit 2 ;; esac ;;
+    --plan) PLAN_FILE="${2:?--plan 需要計畫檔路徑}"; shift 2 ;;
     --allow-push-main) ALLOW_PUSH_MAIN=1; shift ;;
+    --no-allow-push-main) ALLOW_PUSH_MAIN=0; shift ;;
     --backup-dir) BACKUP_DIR="${2:?--backup-dir 需要路徑}"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *) echo "未知參數: $1" >&2; usage >&2; exit 2 ;;
   esac
 done
 
-[ "$ALLOW_PUSH_MAIN" -eq 0 ] || [ "$WITH_HOOKS" -eq 1 ] || { echo "--allow-push-main 不能和 --no-hooks 一起用" >&2; exit 2; }
+[ "$ALLOW_PUSH_MAIN" != 1 ] || [ "$WITH_HOOKS" != 0 ] || { echo "--allow-push-main 不能和 --no-hooks 一起用" >&2; exit 2; }
+if [ "$REMOVE_HOOKS" -eq 1 ]; then
+  [ "$WITH_HOOKS" != 1 ] && [ "$ALLOW_PUSH_MAIN" != 1 ] || { echo "--remove-hooks 不能和 --with-hooks、--allow-push-main 一起用" >&2; exit 2; }
+  WITH_HOOKS=0
+fi
 [ -d "$PROJECT" ] || { echo "專案目錄不存在: $PROJECT" >&2; exit 2; }
 [ -f "$RULES_SRC" ] || { echo "找不到規則全文: $RULES_SRC" >&2; exit 2; }
 PROJECT="$(cd "$PROJECT" && pwd)"
+# ---- 舊安裝清單：kit 上次寫入的檔與雜湊（覆寫前判斷本地有沒有改過）、上次的安裝選項 ----
+MANIFEST="$PROJECT/.collab-kit-manifest"
+OLD_MAN=""; OLD_OPTS=""
+if [ -f "$MANIFEST" ]; then
+  OLD_MAN="$(tr -d '\r' < "$MANIFEST" | grep -vE '^(#|[[:space:]]*$)' || true)"
+  OLD_OPTS="$(tr -d '\r' < "$MANIFEST" | sed -n 's/^# option: //p' | head -n 1)"
+fi
+old_opt() { printf '%s\n' "$OLD_OPTS" | tr ' ' '\n' | sed -n "s/^$1=\([01]\)\$/\1/p" | head -n 1; }
+pick_opt() {  # $1=本次值（空＝沒指定）$2=選項名 $3=預設；印出「值 來源」
+  local prev
+  if [ -n "$1" ]; then printf '%s 本次指定' "$1"; return; fi
+  prev="$(old_opt "$2")"
+  if [ -n "$prev" ]; then printf '%s 沿用上次' "$prev"; else printf '%s 預設' "$3"; fi
+}
+read -r WITH_HOOKS HOOKS_FROM <<< "$(pick_opt "$WITH_HOOKS" hooks 1)"
+read -r WITH_DESIGN DESIGN_FROM <<< "$(pick_opt "$WITH_DESIGN" design 0)"
+read -r ALLOW_PUSH_MAIN ALLOW_FROM <<< "$(pick_opt "$ALLOW_PUSH_MAIN" allow-push-main 0)"
+# 文件位置：清單記過就沿用；沒記過時，根目錄已有專案文件或已裝過 kit 就是舊專案（root），否則是全新專案（docs）
+OLD_LAYOUT="$(printf '%s\n' "$OLD_OPTS" | tr ' ' '\n' | sed -nE 's/^layout=(root|docs)$/\1/p' | head -n 1)"
+ROOT_DOCS_FOUND=""
+for f in STATE.md DECISIONS.md QUESTIONS.md ROADMAP.md; do
+  if [ -e "$PROJECT/$f" ]; then ROOT_DOCS_FOUND="${ROOT_DOCS_FOUND:+$ROOT_DOCS_FOUND、}$f"; fi
+done
+if [ -n "$LAYOUT" ]; then LAYOUT_FROM="本次指定"
+elif [ -n "$OLD_LAYOUT" ]; then LAYOUT="$OLD_LAYOUT"; LAYOUT_FROM="沿用上次"
+elif [ -n "$ROOT_DOCS_FOUND" ] || [ -f "$MANIFEST" ]; then LAYOUT=root; LAYOUT_FROM="既有專案，沿用根目錄"
+else LAYOUT=docs; LAYOUT_FROM="全新專案預設"; fi
+DOC=""; [ "$LAYOUT" = docs ] && DOC="docs/"
+if [ "$WITH_HOOKS" -eq 0 ] && [ "$ALLOW_PUSH_MAIN" -eq 1 ]; then
+  ALLOW_PUSH_MAIN=0; ALLOW_FROM="不裝 hook 時不適用"  # 只會是沿用上次的值：本次同時指定兩者在上面已擋下
+fi
 # ---- 預檢：任何東西寫下去之前先確認沒有會讓寫入損壞或中途失敗的狀態 ----
 PROBLEMS=""
 problem() { PROBLEMS="${PROBLEMS}  $1
@@ -81,15 +142,20 @@ done
 if [ -e "$PROJECT/CLAUDE.md" ] && [ -e "$PROJECT/AGENTS.md" ] && [ "$PROJECT/CLAUDE.md" -ef "$PROJECT/AGENTS.md" ]; then
   problem "CLAUDE.md 與 AGENTS.md 是同一個檔（硬連結或指向同一檔）：寫其中一個會改到另一個"
 fi
-for d in docs docs/plans docs/procedures ROADMAP tools; do
+if [ -n "$OLD_LAYOUT" ] && [ "$OLD_LAYOUT" != "$LAYOUT" ]; then
+  problem "--layout $LAYOUT 與上次安裝的 layout=$OLD_LAYOUT 不同：腳本不搬既有檔，裝過之後不能切換"
+elif [ "$LAYOUT" = docs ] && [ -n "$ROOT_DOCS_FOUND" ]; then
+  problem "--layout docs，但根目錄已有 $ROOT_DOCS_FOUND：腳本不搬既有檔，會變成兩份。舊專案請用 --layout root"
+fi
+for d in docs docs/plans docs/procedures ${DOC}ROADMAP tools; do
   if { [ -e "$PROJECT/$d" ] && [ ! -d "$PROJECT/$d" ]; } || { [ -L "$PROJECT/$d" ] && [ ! -e "$PROJECT/$d" ]; }; then
     problem "$d 不是目錄（或是斷掉的 symlink）：無法在底下建檔"
   fi
 done
-PREFLIGHT_FILES="CLAUDE.md AGENTS.md QUESTIONS.md ROADMAP.md ROADMAP/later.md ROADMAP/parked.md DECISIONS.md STATE.md docs/spec.md docs/plans/README.md docs/project-rules.md docs/testing.md docs/cold-review.md tools/outline.py .collab-kit-version .collab-kit-manifest"
+PREFLIGHT_FILES="CLAUDE.md AGENTS.md ${DOC}QUESTIONS.md ${DOC}ROADMAP.md ${DOC}ROADMAP/later.md ${DOC}ROADMAP/parked.md ${DOC}DECISIONS.md ${DOC}STATE.md docs/spec.md docs/plans/README.md docs/project-rules.md docs/testing.md docs/cold-review.md tools/outline.py .collab-kit-version .collab-kit-manifest"
 for pf in "$ASSETS"/procedures/*.md; do PREFLIGHT_FILES="$PREFLIGHT_FILES docs/procedures/$(basename "$pf")"; done
 if [ "$WITH_DESIGN" -eq 1 ]; then
-  PREFLIGHT_FILES="$PREFLIGHT_FILES DESIGN.md docs/uiux-exploration.md docs/uiux-resources.md"
+  PREFLIGHT_FILES="$PREFLIGHT_FILES ${DOC}DESIGN.md docs/uiux-exploration.md docs/uiux-resources.md"
   for df in DESIGN.md uiux-exploration.md uiux-resources.md; do
     [ -f "$ASSETS/design/$df" ] || problem "--with-design 需要的來源不存在：$ASSETS/design/$df（kit 不完整，不寫任何東西）"
   done
@@ -207,6 +273,26 @@ if [ "$WITH_HOOKS" -eq 1 ]; then
     done
   fi
 fi
+if [ "$REMOVE_HOOKS" -eq 1 ] || [ -n "$PLAN_FILE" ]; then
+  if ! command -v python3 >/dev/null 2>&1; then problem "--remove-hooks 與 --plan 需要 python3"; fi
+fi
+if [ "$REMOVE_HOOKS" -eq 1 ] && [ -z "$PROBLEMS" ]; then
+  for spec in ".claude/settings.json:claude" ".codex/hooks.json:codex"; do
+    if [ -L "$PROJECT/${spec%%:*}" ]; then problem "${spec%%:*} 是 symlink：腳本不寫入設定檔的連結"
+    elif ! out="$(python3 "$MERGE_HOOKS" --target "$PROJECT/${spec%%:*}" --agent "${spec##*:}" --remove --check 2>&1)"; then problem "$out"; fi
+  done
+  for f in tools/hooks/collab_hook.py tools/hooks/collab_adapters.py tools/hooks/doc_check.py .claude/settings.json .codex/hooks.json; do
+    if [ -L "$PROJECT/$f" ]; then problem "$f 是 symlink：腳本不刪也不寫連結"; fi
+    check_parent_chain "$f"  # .claude、.codex、tools/hooks 是 symlink 目錄時，刪除與寫入會落到專案外
+  done
+fi
+PLAN_LINES=""
+if [ -n "$PLAN_FILE" ] && [ -z "$PROBLEMS" ]; then
+  if ! PLAN_LINES="$(python3 "$PLAN_PY" --project "$PROJECT" --verify "$PLAN_FILE" 2>&1)"; then
+    problem "--plan：$PLAN_LINES"; PLAN_LINES=""
+  fi
+  PLAN_LINES="$(printf '%s\n' "$PLAN_LINES" | tr -d '\r')"
+fi
 if [ -n "$PROBLEMS" ]; then
   echo "預檢失敗，腳本不寫入任何東西（含 --dry-run）。請先處理下列狀態再重跑：" >&2
   printf '%s' "$PROBLEMS" >&2
@@ -254,11 +340,11 @@ if [ -f "$CLAUDE_MD" ]; then
     }
   ' "$CLAUDE_MD")"
 fi
-OTHER_IMPORTS="$(printf '%s\n' "$IMPORTS" | grep -vxE 'AGENTS\.md|STATE\.md|' | awk '!seen[$0]++' | paste -sd' ' - || true)"
+OTHER_IMPORTS="$(printf '%s\n' "$IMPORTS" | grep -vxE 'AGENTS\.md|(docs/)?STATE\.md|' | awk '!seen[$0]++' | paste -sd' ' - || true)"
 RULES_REL="AGENTS.md"
 if [ ! -f "$CLAUDE_MD" ]; then RULES_WHY="CLAUDE.md 不存在，新建成匯入檔"
 elif [ -z "$IMPORTS" ]; then RULES_WHY="CLAUDE.md 沒有 @ 匯入；CLAUDE.md 換成匯入檔，舊檔留成 CLAUDE.md.bak"
-else RULES_WHY="CLAUDE.md 已有 @ 匯入；保留原內容，只補缺的 @AGENTS.md／@STATE.md"; fi
+else RULES_WHY="CLAUDE.md 已有 @ 匯入；保留原內容，只補缺的 @AGENTS.md／@${DOC}STATE.md"; fi
 RULES_FILE="$PROJECT/$RULES_REL"
 
 REPORT=""
@@ -297,19 +383,64 @@ make_backup() {  # $1=原檔  $2=備份檔  $3=專案相對路徑  $4=原因
   index_add "$3" "$2" "$4"
   case "$2" in "$PROJECT"/*) mark_touched "${2#"$PROJECT"/}" ;; esac
 }
+# 新舊內容差幾行（去 CR）：給 user 判斷換新動了多少
+diff_counts() {  # $1=舊檔  $2=新檔
+  local out
+  out="$(diff <(tr -d '\r' < "$1") <(tr -d '\r' < "$2") || true)"
+  printf '+%s／-%s 行' "$(printf '%s\n' "$out" | grep -c '^>' || true)" "$(printf '%s\n' "$out" | grep -c '^<' || true)"
+}
+# kit 擁有的檔在專案裡被改過：內容和新版不同，且不等於舊清單記的「kit 上次寫入」雜湊（舊清單沒記就當成改過）
+locally_changed() {  # $1=專案相對路徑  $2=新版來源
+  local dest="$PROJECT/$1" recorded
+  [ -f "$dest" ] || return 1
+  if same_text "$dest" "$2"; then return 1; fi
+  recorded="$(printf '%s\n' "$OLD_MAN" | awk -v p="$1" '$2 == p { print $1; exit }')"
+  [ -z "$recorded" ] || [ "$(hash_of "$dest")" != "$recorded" ]
+}
+# --plan 時，計畫判給這個檔的動作（沒有計畫回傳空字串）
+plan_action() { printf '%s\n' "$PLAN_LINES" | awk -F '\t' -v p="$1" '$2 == p { print $1; exit }'; }
+# 計畫判為保留或衝突的檔不動；回傳 0 表示已處理（呼叫端跳過）
+plan_holds() {  # $1=專案相對路徑
+  case "$(plan_action "$1")" in
+    keep-local) report "保留" "$1（計畫：只有專案改過，kit 這版沒改；不覆寫）"; return 0 ;;
+    conflict) report "衝突" "$1（計畫：專案與 kit 都改了，未動；差異見 plan.py 摘要，由 user 決定）"; return 0 ;;
+  esac
+  return 1
+}
+# 覆寫 kit 擁有的檔（程序檔、hook 腳本）；本地改過的先備份，不靠「改動曾經提交過」才找得回
+overwrite_kit_file() {  # $1=來源  $2=專案相對路徑
+  local src="$1" rel="$2" dest="$PROJECT/$2" bak note=""
+  if [ -f "$dest" ] && same_text "$dest" "$src"; then report "已是新版" "$rel"; return; fi
+  if plan_holds "$rel"; then return; fi
+  if locally_changed "$rel" "$src"; then
+    bak="$(backup_dest "$rel" "$dest")"
+    note="（專案改過：舊檔留成 $(shown "$bak")，$(diff_counts "$dest" "$src")）"
+  fi
+  if [ "$DRY" -eq 1 ]; then
+    if [ -f "$dest" ]; then report "待覆寫" "$rel${note/留成/會留成}"; else report "待建立" "$rel"; fi
+    return
+  fi
+  mkdir -p "$(dirname "$dest")"
+  if [ -n "$note" ]; then make_backup "$dest" "$bak" "$rel" "覆寫專案改過的 kit 檔"; fi
+  if [ -f "$dest" ]; then report "覆寫" "$rel$note"; else report "建立" "$rel"; fi
+  cp "$src" "$dest"
+  mark_touched "$rel"
+}
 
 # ---- 規則檔：整份換成規則全文 ----
 if [ -f "$RULES_FILE" ] && same_text "$RULES_FILE" "$RULES_SRC"; then
   report "已是新版" "$RULES_REL"
+elif plan_holds "$RULES_REL"; then
+  :
 elif [ "$DRY" -eq 1 ]; then
-  if [ -f "$RULES_FILE" ]; then report "待換新" "$RULES_REL（舊檔留成 $(shown "$(backup_dest "$RULES_REL" "$RULES_FILE")")）"
+  if [ -f "$RULES_FILE" ]; then report "待換新" "$RULES_REL（舊檔留成 $(shown "$(backup_dest "$RULES_REL" "$RULES_FILE")")；與新版差 $(diff_counts "$RULES_FILE" "$RULES_SRC")）"
   else report "待建立" "$RULES_REL"; fi
 else
   mkdir -p "$(dirname "$RULES_FILE")"
   if [ -f "$RULES_FILE" ]; then
     BAK="$(backup_dest "$RULES_REL" "$RULES_FILE")"
     make_backup "$RULES_FILE" "$BAK" "$RULES_REL" "規則檔換新"
-    report "換新" "$RULES_REL（舊檔留成 $(shown "$BAK")）"
+    report "換新" "$RULES_REL（舊檔留成 $(shown "$BAK")；與新版差 $(diff_counts "$BAK" "$RULES_SRC")，完整差異：diff -u $(shown "$BAK") $RULES_REL）"
   else
     report "建立" "$RULES_REL"
   fi
@@ -320,10 +451,10 @@ fi
 # ---- CLAUDE.md：要匯入規則檔與 STATE.md，兩者才會在開工時自動載入 ----
 has_import() { printf '%s\n' "$IMPORTS" | grep -qxF -- "$1"; }
 if [ -z "$IMPORTS" ]; then
-  WANT="$(printf '@AGENTS.md\n@STATE.md')"
+  WANT="$(printf '@AGENTS.md\n@%sSTATE.md' "$DOC")"
   if [ "$DRY" -eq 1 ]; then
-    if [ -f "$CLAUDE_MD" ]; then report "待換新" "CLAUDE.md（改成匯入 @AGENTS.md 與 @STATE.md；舊檔留成 $(shown "$(backup_dest CLAUDE.md "$CLAUDE_MD")")）"
-    else report "待建立" "CLAUDE.md（匯入 @AGENTS.md 與 @STATE.md）"; fi
+    if [ -f "$CLAUDE_MD" ]; then report "待換新" "CLAUDE.md（改成匯入 @AGENTS.md 與 @${DOC}STATE.md；舊檔留成 $(shown "$(backup_dest CLAUDE.md "$CLAUDE_MD")")）"
+    else report "待建立" "CLAUDE.md（匯入 @AGENTS.md 與 @${DOC}STATE.md）"; fi
   else
     if [ -f "$CLAUDE_MD" ]; then
       BAK="$(backup_dest CLAUDE.md "$CLAUDE_MD")"
@@ -336,7 +467,7 @@ if [ -z "$IMPORTS" ]; then
     mark_touched "CLAUDE.md"
   fi
 else
-  for target in AGENTS.md STATE.md; do
+  for target in AGENTS.md "${DOC}STATE.md"; do
     if has_import "$target"; then
       report "已匯入" "CLAUDE.md 已有 @$target"
     elif [ "$DRY" -eq 1 ]; then
@@ -354,6 +485,8 @@ else
 fi
 
 # ---- 其餘檔案：缺就建 ----
+# layout=docs：模板裡用反引號寫的專案文件路徑加上 docs/（只改專案擁有、缺才建的模板；kit 擁有的規則檔不改）
+DOCS_PATHS='s#`(STATE\.md|DECISIONS\.md|QUESTIONS\.md|ROADMAP\.md|ROADMAP/[^`]*|DESIGN\.md|DESIGN\.proposed\.md)`#`docs/\1`#g'
 install_file() {  # $1=asset 檔名  $2=專案相對路徑
   local src="$ASSETS/$1" dest="$PROJECT/$2"
   if [ ! -f "$src" ]; then
@@ -368,18 +501,18 @@ install_file() {  # $1=asset 檔名  $2=專案相對路徑
     report "待建立" "$2"
   else
     mkdir -p "$(dirname "$dest")"
-    cp "$src" "$dest"
+    if [ "$LAYOUT" = docs ] && [ "${dest%.md}" != "$dest" ]; then sed -E "$DOCS_PATHS" "$src" > "$dest"; else cp "$src" "$dest"; fi
     report "建立" "$2"
   fi
   mark_touched "$2"
 }
 
-install_file "QUESTIONS.md"          "QUESTIONS.md"
-install_file "ROADMAP.md"            "ROADMAP.md"
-install_file "ROADMAP-later.md"      "ROADMAP/later.md"
-install_file "ROADMAP-parked.md"     "ROADMAP/parked.md"
-install_file "DECISIONS.md"         "DECISIONS.md"
-install_file "STATE.md"             "STATE.md"
+install_file "QUESTIONS.md"          "${DOC}QUESTIONS.md"
+install_file "ROADMAP.md"            "${DOC}ROADMAP.md"
+install_file "ROADMAP-later.md"      "${DOC}ROADMAP/later.md"
+install_file "ROADMAP-parked.md"     "${DOC}ROADMAP/parked.md"
+install_file "DECISIONS.md"         "${DOC}DECISIONS.md"
+install_file "STATE.md"             "${DOC}STATE.md"
 install_file "spec.md"              "docs/spec.md"
 install_file "plans-README.md"      "docs/plans/README.md"
 install_file "project-rules.md"      "docs/project-rules.md"
@@ -387,31 +520,19 @@ install_file "testing.md"            "docs/testing.md"
 install_file "cold-review.md"         "docs/cold-review.md"
 install_file "outline.py"            "tools/outline.py"
 if [ "$WITH_DESIGN" -eq 1 ]; then
-  install_file "design/DESIGN.md"            "DESIGN.md"
+  install_file "design/DESIGN.md"            "${DOC}DESIGN.md"
   install_file "design/uiux-exploration.md"  "docs/uiux-exploration.md"
   install_file "design/uiux-resources.md"    "docs/uiux-resources.md"
 fi
 
 # ---- kit 擁有的程序檔：每次整份覆寫，並寫版本戳 ----
 for p in "$ASSETS"/procedures/*.md; do
-  rel="docs/procedures/$(basename "$p")"
-  if [ "$DRY" -eq 1 ]; then report "待覆寫" "$rel"; else mkdir -p "$PROJECT/docs/procedures"; cp "$p" "$PROJECT/$rel"; report "覆寫" "$rel"; fi
-  mark_touched "$rel"
+  overwrite_kit_file "$p" "docs/procedures/$(basename "$p")"
 done
 # ---- agent hook 與 git pre-commit（預設安裝；--no-hooks 時略過）----
 if [ "$WITH_HOOKS" -eq 1 ]; then
   for hf in collab_hook.py collab_adapters.py doc_check.py; do
-    hrel="tools/hooks/$hf"
-    if [ -f "$PROJECT/$hrel" ] && same_text "$PROJECT/$hrel" "$ASSETS/hooks/$hf"; then
-      report "已是新版" "$hrel"
-    elif [ "$DRY" -eq 1 ]; then
-      report "待覆寫" "$hrel"
-    else
-      mkdir -p "$PROJECT/tools/hooks"
-      if [ -f "$PROJECT/$hrel" ]; then report "覆寫" "$hrel"; else report "建立" "$hrel"; fi
-      cp "$ASSETS/hooks/$hf" "$PROJECT/$hrel"
-      mark_touched "$hrel"
-    fi
+    overwrite_kit_file "$ASSETS/hooks/$hf" "tools/hooks/$hf"
   done
   for spec in ".claude/settings.json:claude" ".codex/hooks.json:codex"; do
     hrel="${spec%%:*}"; hagent="${spec##*:}"
@@ -458,8 +579,55 @@ if [ "$WITH_HOOKS" -eq 1 ]; then
     mkdir -p "$GIT_HOOKS_DIR"; cp "$HOOK_SRC" "$HOOK_DEST"; chmod +x "$HOOK_DEST"; report "建立" "git pre-commit"
   fi
 fi
+# ---- --remove-hooks：移除先前裝的 hook（只動 kit 裝的東西；專案改過的先備份）----
+remove_kit_file() {  # $1=專案相對路徑  $2=kit 版來源
+  local rel="$1" dest="$PROJECT/$1" bak note=""
+  [ -f "$dest" ] || return 0
+  if locally_changed "$rel" "$2"; then bak="$(backup_dest "$rel" "$dest")"; note="（專案改過：舊檔留成 $(shown "$bak")）"; fi
+  if [ "$DRY" -eq 1 ]; then report "待移除" "$rel${note/留成/會留成}"; return; fi
+  if [ -n "$note" ]; then make_backup "$dest" "$bak" "$rel" "移除 hook 前備份專案改過的檔"; fi
+  rm -f "$dest"; report "移除" "$rel$note"; mark_touched "$rel"
+}
+if [ "$REMOVE_HOOKS" -eq 1 ]; then
+  for spec in ".claude/settings.json:claude" ".codex/hooks.json:codex"; do
+    hrel="${spec%%:*}"
+    margs=(--target "$PROJECT/$hrel" --agent "${spec##*:}" --remove)
+    if [ "$DRY" -eq 1 ]; then margs+=(--dry-run); else margs+=(--apply); fi
+    mdest="$(backup_dest "$hrel" "$PROJECT/$hrel")"
+    if [ -n "$BACKUP_DIR" ] && [ "$DRY" -eq 0 ]; then margs+=(--backup "$mdest"); fi
+    mout="$(python3 "$MERGE_HOOKS" "${margs[@]}")"
+    mstatus="${mout%%$'\t'*}"; mbak=""; case "$mout" in *$'\t'*) mbak="${mout#*$'\t'}" ;; esac
+    case "$mstatus" in
+      unchanged) report "無 hook" "$hrel 沒有 collab 的 hook" ;;
+      updated)
+        if [ "$DRY" -eq 1 ]; then report "待移除" "$hrel 的 collab hook（舊檔會留成 $(shown "$mdest")）"
+        else report "移除" "$hrel 的 collab hook（舊檔留成 $(shown "$mbak")）"; mark_touched "$hrel"; index_add "$hrel" "$mbak" "移除 hooks 區塊"
+          case "$mbak" in "$PROJECT"/*) mark_touched "${mbak#"$PROJECT"/}" ;; esac
+        fi ;;
+      *) echo "merge_hooks.py 回傳了無法辨識的結果：$mout" >&2; exit 1 ;;
+    esac
+  done
+  for hf in collab_hook.py collab_adapters.py doc_check.py; do remove_kit_file "tools/hooks/$hf" "$ASSETS/hooks/$hf"; done
+  if [ "$DRY" -eq 0 ]; then rmdir "$PROJECT/tools/hooks" 2>/dev/null || true; fi  # 只刪空目錄；專案自己放的檔留著
+  RM_HOOKS_DIR="$(git -C "$PROJECT" rev-parse --git-path hooks 2>/dev/null || true)"
+  if [ -n "$RM_HOOKS_DIR" ]; then
+    case "$RM_HOOKS_DIR" in /*) ;; *) RM_HOOKS_DIR="$PROJECT/$RM_HOOKS_DIR" ;; esac
+    RM_DEST="$RM_HOOKS_DIR/pre-commit"
+    if [ -f "$RM_DEST" ] && [ ! -L "$RM_DEST" ] && grep -q 'collab-kit-init pre-commit' "$RM_DEST"; then
+      if [ "$DRY" -eq 1 ]; then report "待移除" "git pre-commit"
+      else
+        if ! same_text "$RM_DEST" "$ASSETS/hooks/pre-commit"; then
+          RM_BAK="$(backup_dest git-hooks/pre-commit "$RM_DEST")"; make_backup "$RM_DEST" "$RM_BAK" git-hooks/pre-commit "移除前備份改過的 pre-commit"
+        fi
+        rm -f "$RM_DEST"; report "移除" "git pre-commit"
+      fi
+    fi
+  fi
+fi
 # 版本戳＝kit 擁有的檔（規則全文＋程序檔＋hook 檔）的內容雜湊；hook 檔有改，所有專案的版本戳都會變。不用 git 短碼：skill 被複製進專案後，git 會回報專案自己的 commit。
-KIT_VER="$(cat "$RULES_SRC" "$ASSETS"/procedures/*.md "$ASSETS"/hooks/* | tr -d '\r' | md5sum | cut -c1-12)"
+# 安裝腳本與 merge_hooks.py 也算進來：它們決定裝出什麼。hook 檔逐一列出，不用 hooks/*（會吃到 __pycache__ 之類的目錄）
+KIT_VER="$(cat "$RULES_SRC" "$ASSETS"/procedures/*.md "$ASSETS"/hooks/collab_hook.py "$ASSETS"/hooks/collab_adapters.py \
+  "$ASSETS"/hooks/doc_check.py "$ASSETS"/hooks/pre-commit "$SKILL_DIR/scripts/install.sh" "$MERGE_HOOKS" "$PLAN_PY" | tr -d '\r' | md5sum | cut -c1-12)"
 VER_FILE="$PROJECT/.collab-kit-version"
 OLD_VER=""
 if [ -f "$VER_FILE" ]; then OLD_VER="$(tr -d '\r\n' < "$VER_FILE")"; fi
@@ -475,19 +643,18 @@ fi
 
 # ---- 安裝清單：kit 擁有的檔與雜湊；舊清單裡有、kit 已不出貨的檔回報成孤兒（不刪）----
 # 清單不算進版本戳。加 --no-hooks 時，舊清單裡的 hook 腳本原樣沿用（它們仍是 kit 出貨的檔，只是這次沒裝）。
-MANIFEST="$PROJECT/.collab-kit-manifest"
+# 安裝選項也記在清單（`# option:` 一行），下次重裝沒指定時沿用。MANIFEST、OLD_MAN、OLD_OPTS 在開頭已讀好。
 HOOK_FILES="tools/hooks/collab_hook.py tools/hooks/collab_adapters.py tools/hooks/doc_check.py"
 SHIPPED=" $RULES_REL .collab-kit-version $HOOK_FILES "
 for p in "$ASSETS"/procedures/*.md; do SHIPPED="${SHIPPED}docs/procedures/$(basename "$p") "; done
-OLD_MAN=""
-if [ -f "$MANIFEST" ]; then OLD_MAN="$(tr -d '\r' < "$MANIFEST" | grep -vE '^(#|[[:space:]]*$)' || true)"; fi
+NEW_OPTS="hooks=$WITH_HOOKS design=$WITH_DESIGN allow-push-main=$ALLOW_PUSH_MAIN layout=$LAYOUT"
 CARRY=""
 while read -r mh mp; do
   [ -n "${mp:-}" ] || continue
   case "$mp" in /*|*..*) continue ;; esac
   case "$SHIPPED" in
     *" $mp "*)
-      case " $HOOK_FILES " in *" $mp "*) if [ "$WITH_HOOKS" -eq 0 ]; then CARRY="${CARRY}$mh  $mp
+      case " $HOOK_FILES " in *" $mp "*) if [ "$WITH_HOOKS" -eq 0 ] && [ "$REMOVE_HOOKS" -eq 0 ]; then CARRY="${CARRY}$mh  $mp
 "; fi ;; esac ;;
     *)
       if [ -f "$PROJECT/$mp" ] && [ ! -L "$PROJECT/$mp" ]; then
@@ -502,14 +669,23 @@ else
   NEW_MAN="$CARRY"
   for mp in $SHIPPED; do
     case " $HOOK_FILES " in *" $mp "*) [ "$WITH_HOOKS" -eq 1 ] || continue ;; esac
+    # 計畫判為保留或衝突的檔沒寫入：沿用上次記的雜湊，下次比對才看得出專案改過
+    case "$(plan_action "$mp")" in
+      keep-local|conflict)
+        mh="$(printf '%s\n' "$OLD_MAN" | awk -v p="$mp" '$2 == p { print $1; exit }')"
+        if [ -n "$mh" ]; then NEW_MAN="${NEW_MAN}$mh  $mp
+"; fi
+        continue ;;
+    esac
     if [ -f "$PROJECT/$mp" ]; then NEW_MAN="${NEW_MAN}$(hash_of "$PROJECT/$mp")  $mp
 "; fi
   done
   NEW_MAN="$(printf '%s' "$NEW_MAN" | LC_ALL=C sort -k2 -u)"
-  if [ "$NEW_MAN" = "$OLD_MAN" ]; then
+  if [ "$NEW_MAN" = "$OLD_MAN" ] && [ "$NEW_OPTS" = "$OLD_OPTS" ]; then
     report "清單" ".collab-kit-manifest（未變）"
   else
-    { echo "# collab-kit-init 安裝清單：kit 擁有、每次整份覆寫的檔（md5，去 CR）。專案不要改這個檔"; printf '%s\n' "$NEW_MAN"; } > "$MANIFEST"
+    { echo "# collab-kit-init 安裝清單：kit 擁有、每次整份覆寫的檔（md5，去 CR）。專案不要改這個檔"
+      echo "# option: $NEW_OPTS"; printf '%s\n' "$NEW_MAN"; } > "$MANIFEST"
     report "清單" ".collab-kit-manifest（$(printf '%s\n' "$NEW_MAN" | grep -c .) 個檔）"
     mark_touched ".collab-kit-manifest"
   fi
@@ -518,6 +694,8 @@ fi
 # ---- 回報 ----
 echo "專案: $PROJECT"
 echo "規則檔: $RULES_REL（$RULES_WHY）"
+echo "安裝選項: hook=$WITH_HOOKS（$HOOKS_FROM）、design=$WITH_DESIGN（$DESIGN_FROM）、allow-push-main=$ALLOW_PUSH_MAIN（$ALLOW_FROM）、layout=$LAYOUT（$LAYOUT_FROM）"
+if [ -n "$PLAN_FILE" ]; then echo "照計畫安裝: $PLAN_FILE（已重算確認專案與 kit 沒變）"; fi
 if [ "$DRY" -eq 1 ]; then echo "（--dry-run：沒有寫入任何東西）"; fi
 echo
 echo "== 檔案 =="
@@ -539,10 +717,10 @@ else
 fi
 echo
 echo "== 腳本不做、接下來由你做的 =="
-echo "  步驟 2：STATE.md 還是模板時，照已知事實填目標、契約、下一步、測試指令"
+echo "  步驟 2：${DOC}STATE.md 還是模板時，照已知事實填目標、契約、下一步、測試指令"
 echo "  步驟 3：偵測本專案的驗證指令、服務埠等，寫進 docs/project-rules.md"
 if [ -n "$BACKUP_DIR" ]; then echo "  備份：舊檔都在 $BACKUP_DIR（清單見 index.md），專案內沒有 .bak"; fi
-echo "  步驟 4：留了 .bak（或 --backup-dir 裡的備份）時依 SKILL.md 步驟 4 分流搬（專案規則→docs/project-rules.md、目標與約束→STATE.md、其他 @ 匯入→CLAUDE.md、授權類不搬）；並用 git diff docs/procedures/ 檢查被覆寫的程序檔"
+echo "  步驟 4：留了 .bak（或 --backup-dir 裡的備份）時依 SKILL.md 步驟 4 分流搬（專案規則→docs/project-rules.md、目標與約束→${DOC}STATE.md、其他 @ 匯入→CLAUDE.md、授權類不搬）；上方〈檔案〉寫「專案改過：舊檔留成」的程序檔與 hook 檔，照備份把專案專屬的部分搬進 docs/project-rules.md"
 echo
 echo "== 安裝的 hook（安裝的 agent 要把這一段原樣列給 user）=="
 if [ "$WITH_HOOKS" -eq 1 ]; then
@@ -557,10 +735,15 @@ if [ "$WITH_HOOKS" -eq 1 ]; then
     done < <(python3 "$MERGE_HOOKS" --agent "${spec##*:}" --describe)
   done
   if [ "$ALLOW_PUSH_MAIN" -eq 1 ]; then echo "  --allow-push-main：PreToolUse 不擋 push main / master／預設分支（force push 仍擋）"; fi
-  echo "  git pre-commit：Markdown 不超過 32 KiB、STATE.md 不超過 6 KiB、CLAUDE.md 有匯入（擋 commit）；文件引用的路徑不存在只警告（已有別人的 pre-commit 時見上方〈檔案〉的「略過」）"
+  echo "  git pre-commit：Markdown 不超過 32 KiB、STATE.md 不超過 6 KiB、CLAUDE.md 有匯入、產生區塊（<!-- generated: 名稱 -->）等於 tools/gen/<名稱>.py 的輸出（擋 commit）；文件引用的路徑不存在只警告（已有別人的 pre-commit 時見上方〈檔案〉的「略過」）"
   echo "  hook 腳本：tools/hooks/collab_hook.py、tools/hooks/collab_adapters.py、tools/hooks/doc_check.py"
+elif [ "$REMOVE_HOOKS" -eq 1 ]; then
+  echo "  已移除 collab 的 hook（--remove-hooks）：見上方〈檔案〉的「移除」各列；之後的重裝沿用「不裝」"
 else
   echo "  未安裝 hook（--no-hooks）"
+  if [ -f "$PROJECT/tools/hooks/collab_hook.py" ]; then
+    echo "  注意：專案裡還有先前裝的 hook，--no-hooks 不移除。user 要停用時重跑並加 --remove-hooks"
+  fi
 fi
 if [ "$WITH_HOOKS" -eq 1 ]; then
   echo
@@ -568,4 +751,8 @@ if [ "$WITH_HOOKS" -eq 1 ]; then
   echo "  Codex：hook 要先被信任才會跑。在 Codex 開 /hooks，核准 collab 的 hook（hook 或腳本有變動時要重新核准）"
   echo "  Claude Code：開啟這個專案時接受專案信任對話框；改過設定檔後用 /hooks 確認載入"
   echo "  hook 只是護欄：兩邊逾時或出錯時工具都會照常執行"
+  echo "  確認有沒有生效：各開一次 session 後跑 python3 tools/hooks/collab_hook.py --health，看兩邊的最後觸發時間"
+  if [ "$DRY" -eq 0 ] && [ -f "$PROJECT/tools/hooks/collab_hook.py" ]; then
+    python3 "$PROJECT/tools/hooks/collab_hook.py" --health --project "$PROJECT" 2>&1 | tr -d '\r' | sed 's/^/    目前：/'
+  fi
 fi

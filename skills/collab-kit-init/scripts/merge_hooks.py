@@ -2,7 +2,7 @@
 """把 collab hook 設定冪等地合併進 .claude/settings.json 或 .codex/hooks.json。
 
 用法：
-    merge_hooks.py --target FILE --agent claude|codex [--allow-push-main] [--backup PATH] (--check | --dry-run | --apply)
+    merge_hooks.py --target FILE --agent claude|codex [--allow-push-main] [--remove] [--backup PATH] (--check | --dry-run | --apply)
     merge_hooks.py --agent claude|codex --describe
 
   --describe 印出這個 agent 會裝的 hook：每行「事件<TAB>matcher<TAB>作用」（matcher 是 - 表示不限工具），不讀寫檔
@@ -11,12 +11,15 @@
   --dry-run  印出會發生什麼，不寫檔
   --apply    寫入；既有檔案內容有變時，舊檔先留成 .bak（已存在就用 .bak.1、.bak.2……）
   --backup PATH  和 --apply 併用：舊檔改備份到 PATH（不在目標旁留 .bak）；PATH 已被佔用時結束碼 3，不寫任何東西
+  --remove   只移除我們的項目、不加新的（停用 hook 用）；檔案不存在時什麼都不建，回 unchanged
 
 stdout 一行：created、updated<TAB>備份檔路徑、unchanged。
 只動 SessionStart、PreToolUse、PostToolUse、Stop 四個事件裡「命令含 tools/hooks/collab_hook.py」的項目：
 先移除舊的、再加新的，其他事件、其他項目原封不動；移除後變成空陣列的事件就刪掉那個鍵；重跑結果相同。
-Claude 裝 PreToolUse、PostToolUse、Stop（STATE.md 已經由 CLAUDE.md 的 @STATE.md 載入，SessionStart 再注入是重複）；
-Codex 四個都裝。PostToolUse 與 Stop 是收尾提醒：記下檔案工具改過的檔，結束回合時還沒 commit 就擋一次。
+兩邊四個都裝。SessionStart 要求先問完 QUESTIONS.md 的未答題並記開工基線；只有 Codex 另注入 STATE.md
+（Claude 已經由 CLAUDE.md 的 @STATE.md 載入，再注入是重複，由 collab_hook.py 依 --agent 判斷）。
+PostToolUse 與 Stop 是收尾提醒：記下檔案工具改過的檔，結束回合時還沒 commit 就擋一次；
+PostToolUse 另記 shell 指令「先失敗後成功」的候選，Stop 另要 agent 結束前問完本 session 還沒列給 user 的未答題。
 """
 import json
 import os
@@ -52,30 +55,37 @@ def desired(agent, allow_push_main):
     pre = {"type": "command", "command": cmd, "timeout": 10, "statusMessage": "檢查 collab 規則"}
     post = {"type": "command", "command": cmd, "timeout": 10}
     stop = {"type": "command", "command": cmd, "timeout": 30, "statusMessage": "檢查是否還有沒 commit 的改動"}
+    start_matcher = "startup|resume|clear|compact"
     if agent == "codex":
-        start = {"type": "command", "command": cmd, "timeout": 10, "statusMessage": "載入 STATE.md"}
+        start = {"type": "command", "command": cmd, "timeout": 10, "statusMessage": "載入 STATE.md 與待答問題"}
         # Codex 預設只讓每個 hook 的 additionalContext 佔約 2500 token，STATE.md 可能被截成預覽。
         start["additionalContextLimit"] = 6000
         return {
-            "SessionStart": [{"matcher": "startup|resume|clear|compact", "hooks": [start]}],
+            "SessionStart": [{"matcher": start_matcher, "hooks": [start]}],
             "PreToolUse": [{"matcher": "^(?:Bash|PowerShell|apply_patch|" + BROWSER_TOOLS + ")$", "hooks": [pre]}],
-            "PostToolUse": [{"matcher": "apply_patch", "hooks": [post]}],
+            "PostToolUse": [{"matcher": "^(?:apply_patch|Bash|PowerShell)$", "hooks": [post]}],
             "Stop": [{"hooks": [stop]}],
         }
+    start = {"type": "command", "command": cmd, "timeout": 10, "statusMessage": "載入待答問題"}
     return {
+        "SessionStart": [{"matcher": start_matcher, "hooks": [start]}],
         "PreToolUse": [{"matcher": "^(?:Bash|PowerShell|Edit|Write|MultiEdit|Read|" + BROWSER_TOOLS + ")$", "hooks": [pre]}],
-        "PostToolUse": [{"matcher": "Edit|Write|MultiEdit|NotebookEdit", "hooks": [post]}],
+        "PostToolUse": [{"matcher": "^(?:Edit|Write|MultiEdit|NotebookEdit|Bash|PowerShell)$", "hooks": [post]}],
         "Stop": [{"hooks": [stop]}],
     }
 
 
 # 給安裝報告用的一句話說明；鍵是事件名稱。desired() 新增事件時一併補上（測試會檢查）
 PURPOSE = {
-    "SessionStart": "開工時把 STATE.md 注入上下文，STATE.md 超過上限或〈目標〉〈下一步〉有問題時附警告",
-    "PreToolUse": "擋 push main / master／預設分支與 force push、用 file:// 開本機頁面、改 docs/spec.md、碰 .env 與金鑰檔；"
-    "改 AGENTS.md 或 docs/procedures/ 先要 agent 重想位置，第 2 次起交給 user",
-    "PostToolUse": "記下檔案工具改過的檔（存在 .git 內，不進工作樹）",
-    "Stop": "結束回合時還有沒 commit 的改動就擋一次，提醒照 docs/procedures/close-round.md 收尾",
+    "SessionStart": "開工時 QUESTIONS.md 有未答題就要求先用問答工具全部問完；記下開工基線給 Stop 比對；"
+    "只有 Codex 另把 STATE.md 注入上下文（超過上限或〈目標〉〈下一步〉有問題時附警告）",
+    "PreToolUse": "push main / master／預設分支、force push、碰 .env 與金鑰檔要 user 同意（Claude 用權限提示）；"
+    "擋用 file:// 開本機頁面；改 AGENTS.md、docs/procedures/、docs/spec.md、DESIGN.md 第 1 次擋下，第 2 次起交給 user；"
+    "跑全套測試、Windows 上含反斜線的 sed -i 第 1 次擋下提醒",
+    "PostToolUse": "記下檔案工具改過的檔；shell 指令先失敗後成功時記一筆成功方法候選（都存在 .git 內，不進工作樹）",
+    "Stop": "結束回合時還有沒 commit 的改動就擋一次，提醒照 docs/procedures/close-round.md 收尾；"
+    "另列開工後 shell 改的檔與 ROADMAP 新增的行（同樣內容只提醒一次）；QUESTIONS.md 有本 session 還沒列給 user 的未答題時，"
+    "擋一次要 agent 結束前用問答工具問完（每題同一 session 只提醒一次）",
 }
 
 
@@ -90,7 +100,7 @@ def is_ours(handler):
     return isinstance(handler, dict) and MARK in str(handler.get("command", ""))
 
 
-def merged(existing, agent, allow_push_main):
+def merged(existing, agent, allow_push_main, remove=False):
     if existing is None:
         existing = {}
     if not isinstance(existing, dict):
@@ -118,7 +128,7 @@ def merged(existing, agent, allow_push_main):
             kept.append(group)
         if kept or not removed:
             new_hooks[event] = kept
-    for event, groups in desired(agent, allow_push_main).items():
+    for event, groups in ({} if remove else desired(agent, allow_push_main)).items():
         new_hooks.setdefault(event, []).extend(groups)
     result["hooks"] = new_hooks
     return result
@@ -146,7 +156,7 @@ def next_bak(path):
 
 
 def parse(argv):
-    opts = {"target": None, "agent": None, "allow": False, "mode": None, "backup": None}
+    opts = {"target": None, "agent": None, "allow": False, "remove": False, "mode": None, "backup": None}
     i = 0
     while i < len(argv):
         a = argv[i]
@@ -155,6 +165,9 @@ def parse(argv):
             i += 2
         elif a == "--allow-push-main":
             opts["allow"] = True
+            i += 1
+        elif a == "--remove":
+            opts["remove"] = True
             i += 1
         elif a in ("--check", "--dry-run", "--apply", "--describe"):
             opts["mode"] = a[2:]
@@ -179,7 +192,11 @@ def main(argv):
     target = opts["target"]
     try:
         existing, existed = load(target)
-        result = merged(existing, opts["agent"], opts["allow"])
+        if opts["remove"] and (not existed or not isinstance(existing, dict) or "hooks" not in existing):
+            if opts["mode"] != "check":
+                print("unchanged")
+            return 0
+        result = merged(existing, opts["agent"], opts["allow"], opts["remove"])
     except (ValueError, UnicodeDecodeError) as exc:
         sys.stderr.write("%s 不是可合併的設定檔：%s\n" % (target, exc))
         return 3

@@ -38,6 +38,24 @@ def shell_command(agent, tool_name, tool_input):
     return None
 
 
+def exit_code(agent, tool_response):
+    """shell 工具的結束碼；拿不到就回傳 None（呼叫端不記候選）。
+
+    兩個平台的 PostToolUse 是否帶結束碼、欄位叫什麼，官方文件都沒寫清楚，也還沒實機驗證，
+    所以只接受明確是整數的常見欄位，猜不到就當成不知道。
+    """
+    if not isinstance(tool_response, dict):
+        return None
+    for holder in (tool_response, tool_response.get("metadata")):
+        if not isinstance(holder, dict):
+            continue
+        for key in ("exit_code", "exitCode", "returncode", "return_code"):
+            value = holder.get(key)
+            if isinstance(value, int) and not isinstance(value, bool):
+                return value
+    return None
+
+
 def file_targets(agent, tool_name, tool_input):
     """回傳 [(動作, 路徑)]。動作是 "edit" 或 "read"，路徑可能是相對路徑。"""
     if not isinstance(tool_input, dict):

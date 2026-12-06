@@ -22,7 +22,7 @@ disable-model-invocation: true
 | 檔案 | 用途 |
 |---|---|
 | `scripts/install.sh` | 實際寫檔的腳本。跑它，不要自己一個一個複製 |
-| `assets/claude-md-rules.md` | 規則全文：不隨專案進度改變的規則，加一張程序觸發表 |
+| `assets/agents-rules.md` | 規則全文：不隨專案進度改變的規則，加一張程序觸發表 |
 | `assets/procedures/` | 六個程序檔：提問、驗證、改資料格式、委派、收尾與推送、雜務 |
 | `assets/STATE.md` | 專案現況的模板：目標、生效中的契約、下一步、停損訊號、檔案地圖、測試指令 |
 | `assets/DECISIONS.md` | 決策表的模板：一個決定一行 |
@@ -38,17 +38,21 @@ disable-model-invocation: true
 ## 步驟 1：跑腳本
 
 ```bash
-bash <本 skill 目錄>/scripts/install.sh --project <專案根目錄> [--backup-dir <專案外的目錄>] [--no-hooks] [--with-design] [--dry-run]
+bash <本 skill 目錄>/scripts/install.sh --project <專案根目錄> [--backup-dir <專案外的目錄>] [--no-hooks | --remove-hooks] [--with-design] [--layout root|docs] [--plan <計畫檔>] [--dry-run]
 ```
 
-- 專案有使用者介面（網頁、App、桌面程式）時加 `--with-design`，user 說不要或專案沒有介面就不加。裝完：（1）在 `STATE.md` 檔案地圖加一列 `DESIGN.md`，寫明「涉及 UI、UX、樣式、版面或視覺元件時先讀」，讓 UI 工作找得到它（`AGENTS.md` 是 kit 擁有，不為此改）；（2）`docs/uiux-exploration.md` 第 7 節「本專案情境」若還是模板佔位，依 `docs/spec.md` 與原始碼填寫，已填過的內容保留不動，取不到的在 `QUESTIONS.md` 開題。`DESIGN.md` 只由 user 修改，不自己改
+- 文件位置（`--layout`）：全新專案預設 `docs`，`STATE.md`、`DECISIONS.md`、`QUESTIONS.md`、`ROADMAP.md`、`ROADMAP/`、`DESIGN.md` 建在 `docs/` 底下，`CLAUDE.md` 匯入 `@docs/STATE.md`；根目錄已有這些檔或已裝過 kit 的專案用 `root`。記在 `.collab-kit-manifest`，裝過之後不能切換（腳本不搬既有檔）。下面寫的這些檔名，`docs` 配置時都在 `docs/` 底下
+- 重裝已裝過 kit 的專案：先跑 `python3 <本 skill 目錄>/scripts/plan.py --project <專案根目錄> --json <專案外的暫存檔>`，看摘要。`same`／`update`／`create` 照裝；`keep-local`（只有專案改過）與 `conflict`（兩邊都改）把摘要裡的檔名與差異列給 user。再用 `--plan <同一份計畫檔>` 安裝：計畫之後有檔變了會中止，`keep-local`、`conflict` 的檔不覆寫
+- `--remove-hooks`：移除先前裝的 hook（設定裡的項目、`tools/hooks/` 的 kit 腳本、kit 裝的 `pre-commit`；專案改過的先備份）。會刪檔，只在 user 明說要移除 hook 時用。`--no-hooks` 只是這次不裝，不移除
+
+- 第一次安裝（`.collab-kit-manifest` 沒有 `# option:` 行）先用內建問答工具一次問 user 三題：要不要裝 hook、要不要裝介面設計文件（`--with-design`）、介面給誰用。依答案加 `--no-hooks`／`--with-design`，受眾寫進 `docs/uiux-exploration.md` 第 7 節。選項由腳本記在 `.collab-kit-manifest`，重裝時沿用，不再問也不重新判斷（報告的〈安裝選項〉列出值與來源）；這三題以外的事不另外問，但授權、衝突、資料遺失風險照常要問。裝了 design 時：（1）在 `STATE.md` 檔案地圖加一列 `DESIGN.md`，寫明「涉及 UI、UX、樣式、版面或視覺元件時先讀」，讓 UI 工作找得到它（`AGENTS.md` 是 kit 擁有，不為此改）；（2）`docs/uiux-exploration.md` 第 7 節「本專案情境」其餘若還是模板佔位，依 `docs/spec.md` 與原始碼填寫，已填過的內容保留不動，取不到的在 `QUESTIONS.md` 開題。`DESIGN.md` 要 user 明確同意這次修改才改，照 `AGENTS.md`〈禁止，除非 user 主動要求〉
 - 預設同時安裝 hook 與 git `pre-commit`（見步驟 5），`--project` 必須是 git 專案的頂層目錄。不是 git 專案、或 user 不要 hook 時加 `--no-hooks`
 - 規則一律寫進 `AGENTS.md`，內容不同時舊檔留成 `AGENTS.md.bak`
 - 預檢：`CLAUDE.md` 或 `AGENTS.md` 是 symlink、兩者是同一個檔（硬連結）、任何要寫的檔是目錄或斷掉的 symlink、任何要寫的路徑經過 symlink 目錄（如 `docs`、`tools/hooks`、`.claude`）、`docs/procedures/` 的檔、`.collab-kit-version` 或 `.collab-kit-manifest` 是 symlink 時，腳本中止（結束碼 3），不寫任何東西（含 `--dry-run`）。把問題清單轉給 user 處理。`.bak` 已存在時不覆蓋，改用 `.bak.1`、`.bak.2`
 - `CLAUDE.md` 不存在：新建成 `@AGENTS.md` 與 `@STATE.md` 兩行
 - `CLAUDE.md` 已有單獨一行 `@<路徑>` 匯入：保留原內容，只補缺的 `@AGENTS.md`、`@STATE.md`。原本匯入的其他檔不動；其中若有舊版規則全文，回報會提醒手動移除
 - `CLAUDE.md` 沒有任何 `@` 匯入（規則直接寫在裡面）：換成兩行匯入，舊檔留成 `CLAUDE.md.bak`
-- `.collab-kit-version` 是規則全文加程序檔的內容雜湊。腳本回報印出舊值與新值
+- `.collab-kit-version` 是規則全文、程序檔、hook 檔與安裝腳本（`install.sh`、`merge_hooks.py`、`plan.py`）的內容雜湊。腳本回報印出舊值與新值
 - `--backup-dir <目錄>`：所有舊檔（規則檔、`CLAUDE.md`、hook 設定、自己裝的 `pre-commit`）改備份到 `<目錄>/<專案相對路徑>`，專案內不留 `.bak`；同名已存在就用 `.1`、`.2`，並在 `<目錄>/index.md` 記一行。目錄必須在專案外、不可含 `.` 或 `..` 路徑段、不可經過 symlink 或一般檔（已存在的目錄裡，各 agent 的 hook 設定目錄、`git-hooks`、`index.md` 也不可是 symlink；清單見〈hook〉），否則預檢中止。Windows 路徑（`D:\...`）會先轉成 POSIX 形式。user 指定備份位置時才加
 - `.collab-kit-manifest` 列出 kit 擁有的檔與內容雜湊，不算進版本戳。舊清單裡有、kit 已不再出貨的檔，回報會列成「孤兒」並分「內容未改」「專案已改」。腳本不刪孤兒；把清單轉給 user，搬移或刪除由 user 逐檔決定
 - `--dry-run` 只印出會做什麼（含會備份到哪、有哪些孤兒），不建備份目錄、不寫清單
@@ -88,7 +92,7 @@ bash <本 skill 目錄>/scripts/install.sh --project <專案根目錄> [--backup
 
 搬完告訴 user 哪些行搬到哪、`.bak` 可以刪。不自己刪 `.bak`。
 
-專案若改過 `docs/procedures/`：腳本已整份覆寫。用 `git diff docs/procedures/` 看被蓋掉的專案改動（改動必須曾經提交過才找得回），把專案專屬的部分搬進 `docs/project-rules.md`，在回報列出。
+專案若改過 `docs/procedures/` 或 `tools/hooks/`：腳本覆寫前先把舊檔備份，報告該列寫「專案改過：舊檔留成 <備份路徑>，+a／-d 行」。照備份比對，把專案專屬的部分搬進 `docs/project-rules.md`，在回報列出。
 
 更新 kit 後，若專案既有 `docs/cold-review.md` 與新版收尾程序的審查收尾條件不一致，列出具體差異與建議修改，由 user 決定是否同步。保留專案自行設定的審查工具、額度與授權，不整份覆寫。
 
@@ -101,10 +105,10 @@ bash <本 skill 目錄>/scripts/install.sh --project <專案根目錄> [--allow-
 ```
 
 - 安裝內容：`tools/hooks/`（共用核心、兩個 agent 的差異轉接、文件檢查）；兩份設定的 hooks 區塊（冪等合併，舊檔留 `.bak` 或備份到 `--backup-dir`，其他設定不動）；git `pre-commit`（已有別人的 hook 就不覆蓋）
-- hook 做什麼：`SessionStart` 把 `STATE.md` 注入上下文（只裝給 Codex，Claude 已由 `CLAUDE.md` 載入）；`PreToolUse` 的 Bash 只擋 push 到 `main` / `master`／預設分支與 force push；檔案工具擋改 `docs/spec.md` 與碰 `.env`、金鑰憑證檔（Bash 讀 `.env`、改受保護檔不擋）；改 `AGENTS.md` 或 `docs/procedures/*.md` 分兩步（同一 session、同一組檔案計次）：第 1 次先擋，要 agent 想想有沒有更適合的位置（`docs/project-rules.md`、`STATE.md`、`DECISIONS.md`，或寫進 `QUESTIONS.md` 提議回提 kit）；第 2 次起 Claude 回 `ask` 由 user 在權限提示決定，Codex 不支援 `ask`，第 2 次仍擋並要 agent 用內建問答工具問 user，user 同意後第 3 次放行。兩次的理由都寫明：user 沒回答時，把預計改什麼、改到哪個檔寫進 `ROADMAP.md`〈待辦項目〉，這一輪不再動任何文檔。`docs/spec.md` 不走兩步，一律擋；`PostToolUse` 記下檔案工具改過的檔，`Stop` 在還有沒 commit 的改動時擋一次結束回合，提醒照 `docs/procedures/close-round.md` 收尾；`pre-commit` 檢查 Markdown 不超過 32 KiB、`STATE.md` 不超過 6 KiB、`CLAUDE.md` 有匯入（擋 commit），文件引用的路徑不存在只警告
+- hook 做什麼：`SessionStart` 在 `QUESTIONS.md` 有未答題時要求開工前用內建問答工具全部問完（與本輪無關的也問，答案排進之後的工作），並記下開工基線；只給 Codex 另注入 `STATE.md`（Claude 已由 `CLAUDE.md` 載入）。`PreToolUse` 的 Bash：push 到 `main` / `master`／預設分支與 force push 需要 user 同意、擋 `file://` 開本機頁面、同一 session 第一次跑全套測試先擋一次（清單在 `docs/testing.md` 的 `collab:full-suite` 註解）、Windows 上含反斜線的 `sed -i`／`perl -i` 先擋一次。檔案工具碰 `.env`、金鑰憑證檔需要 user 同意（Bash 讀 `.env`、改受保護檔不擋）；改受保護檔（`AGENTS.md`、`docs/procedures/*.md`、`docs/spec.md`、`DESIGN.md`）分兩步（同一 session、同一組檔案計次）：第 1 次先擋，規則檔要 agent 想想有沒有更適合的位置（`docs/project-rules.md`、`STATE.md`、`DECISIONS.md`，或寫進 `QUESTIONS.md` 提議回提 kit），契約檔要 agent 確認 user 已明確同意；還沒問過 user 時不重試、不停下來等，開成 `QUESTIONS.md` 的一題，先做其他工作再一起問。第 2 次起 Claude 回 `ask` 由 user 在權限提示決定，Codex 不支援 `ask`，第 2 次仍擋，user 已在問答裡同意時第 3 次放行。`PostToolUse` 記下檔案工具改過的檔，shell 指令同一程式先失敗、後用不同指令成功時記一筆成功方法候選（等冷審查判斷，結束碼欄位未實機驗證）；`Stop` 在還有沒 commit 的改動時擋一次結束回合，提醒照 `docs/procedures/close-round.md` 收尾，並另列開工後 shell 改的檔、`ROADMAP` 新增的行，以及本 session 還沒列給 user 的 `QUESTIONS.md` 未答題（要 agent 結束前用問答工具問完，每題只提醒一次）；每次觸發都記下時間，`python3 tools/hooks/collab_hook.py --health` 印出兩邊最後觸發時間；`pre-commit` 檢查 Markdown 不超過 32 KiB、`STATE.md` 不超過 6 KiB、`CLAUDE.md` 有匯入、產生區塊（`<!-- generated: 名稱 -->`）等於 `tools/gen/<名稱>.py` 的輸出（擋 commit），文件引用的路徑不存在只警告
 - `file://` 攔截的範圍：Bash／PowerShell 指令中，open、start、xdg-open、explorer、chrome、msedge、firefox 等開啟程式的參數含 `file://`（含 `sh -c`、`cmd /c`、`powershell -Command` 內一層）；名稱含 browser、playwright、devtools、cua_repl 的 MCP 工具，除了 `text`、`value`、`key` 等頁面輸入欄位以外的參數含 `file://`。引號內的文字、頁面輸入的文字不擋。不解析 `$(...)`、變數、heredoc，也不攔腳本語言自己開頁面；這是護欄，不是安全邊界
 - 專案已在 `docs/project-rules.md` 明寫放行 push `main` / `master` 時加 `--allow-push-main`（不能和 `--no-hooks` 併用）（force push 與檔案工具的保護仍擋）。這是 user 在安裝時的明示決定，不要自己判斷
-- 被擋時 hook 一律回 deny（Codex 不支援 ask；唯一例外是 Claude 第 2 次起改 `AGENTS.md`、`docs/procedures/*.md` 回 ask），理由要 agent 用內建問答工具問 user，由 user 自己執行。改 `docs/spec.md` 被擋時，agent 改寫 `docs/spec.proposed.md` 並在 `QUESTIONS.md` 開一題，由 user 自己套用
+- 需要 user 同意的動作（push `main` / `master`、force push、密鑰檔、受保護檔第 2 次起）：Claude 回 ask，由 user 在權限提示按允許後 agent 執行；Codex 不支援 ask 一律 deny，push 與密鑰檔由 user 同意後自己執行。`docs/spec.md`、`DESIGN.md` 還沒取得同意時，agent 把修改後的完整內容寫進 `<檔名>.proposed.md` 並在 `QUESTIONS.md` 開一題，user 同意後由 agent 改原檔
 - 預檢（`--project` 不是 git 頂層目錄、symlink、硬連結、目錄、斷掉的 symlink、git hooks 目錄不是目錄、既有設定檔不是可合併的 JSON）有問題時中止，結束碼 3，不寫任何東西
 - **裝完把回報的〈安裝的 hook〉段原樣列給 user**：每個 hook 的事件、matcher、作用與所在設定檔，加上 git `pre-commit`；用了 `--no-hooks` 時回報寫「未安裝 hook」，也照實告訴 user
 - 裝完告訴 user：Codex 要開 `/hooks` 核准這些 hook 才會執行（專案未受信任、hook 定義變動、`codex exec` 非互動、管理員關閉時會靜默失效，見 README〈Codex 端：裝了不一定生效〉）；Claude Code 要接受專案信任對話框。hook 只是護欄，兩邊逾時或出錯時工具都會照常執行；Codex 端行為未經實機驗證。
@@ -116,6 +120,6 @@ bash <本 skill 目錄>/scripts/install.sh --project <專案根目錄> [--allow-
 - 回報裡的「孤兒」逐項原文轉給 user，不自己搬或刪
 - 哪些新建、哪些已存在、哪些被覆寫
 - 步驟 2、3 各項填了什麼，有沒有開成 `QUESTIONS.md` 的題
-- 步驟 4：哪些行搬到哪、哪些授權行沒搬、`git diff docs/procedures/` 找回了什麼、`.bak` 可以刪
+- 步驟 4：哪些行搬到哪、哪些授權行沒搬、從程序檔與 hook 檔的備份（報告寫「專案改過：舊檔留成」）搬了什麼、`.bak` 可以刪
 - **建立或修改的檔案裡，有哪些命中 `.gitignore`**
 - 回報〈安裝的 hook〉段原樣列給 user（裝了哪些 hook、在哪個設定檔；`--no-hooks` 時是「未安裝 hook」）

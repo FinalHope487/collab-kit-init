@@ -13,9 +13,9 @@ commit 前寫完，和這一輪的改動一起提交。冷審查之後才產生�
 |---|---|
 | 目標、契約、下一步或停損訊號變了 | 改 `STATE.md` |
 | user 做了決定，或 agent 偏離既有規格、推翻已拍板的決定 | `DECISIONS.md` 加一行：日期、決定、user 原話、反悔代價 |
-| 有項目做完或新發現 | `ROADMAP.md`：做完的刪掉，新的加上。找做完的項目：用這一輪改過的檔案路徑搜 `ROADMAP.md` 和 `ROADMAP/`，搬過的檔連舊路徑也搜 |
-| 有新的不可逆待決問題，或 user 答了題 | 照 `docs/procedures/questions.md` |
-| 碰到會重複出現的錯誤或環境坑 | 記到 `docs/troubleshooting.md`（不存在就建） |
+| 有項目做完或新發現 | `ROADMAP.md`：做完的刪掉；新發現先照 `AGENTS.md`〈選方案的偏好〉第 3 條判斷本輪修不修，本輪不修的才加上。找做完的項目：用這一輪改過的檔案路徑搜 `ROADMAP.md` 和 `ROADMAP/`，搬過的檔連舊路徑也搜 |
+| 有新的待決問題，或 user 答了題 | 照 `docs/procedures/questions.md` |
+| 碰到會重複出現的錯誤或環境坑 | 記到 `docs/troubleshooting.md`（不存在就建）。hook 收到的「先失敗後成功」候選不在這裡寫，等冷審查一起判斷 |
 | 任務跨多輪 | 寫交接摘要與目前進度 |
 
 沒有條件成立就不寫任何紀錄。不寫 devlog、不寫基線：`git log` 就是紀錄。
@@ -24,7 +24,7 @@ commit 前寫完，和這一輪的改動一起提交。冷審查之後才產生�
 ## commit
 
 - 中斷（user 按停、API 出錯、當機）後接著做：先用 `git status -sb` 查自己有沒有沒 commit 或沒 push 的改動。中斷時 `Stop` 收尾提醒不會跑
-- 收尾前用 `git status` 找出自己改的全部檔案，包含用 shell 指令或腳本改的。`Stop` 收尾提醒（有裝 hook 時）只看編輯工具改過、還沒 commit 的檔，沒被它擋下不代表收尾做完
+- 收尾前用 `git status` 找出自己改的全部檔案，包含用 shell 指令或腳本改的。`Stop` 收尾提醒（有裝 hook 時）看編輯工具改過、還沒 commit 的檔，另外列出開工後才變成未提交的檔（同樣內容只列一次，也可能是別的 session 改的）；沒被它擋下不代表收尾做完
 - 本輪改動符合 `docs/procedures/verification.md` 的驗證條件後立即 commit，不等待冷審查、push 授權或 user 驗收。只 stage 屬於本輪的檔案與改動，提交前確認 index 沒有本輪外改動。驗證未通過的不 commit：留在工作目錄，寫進 `ROADMAP.md`〈待辦項目〉標 `[now]`。
 - commit 一律遵循 Conventional Commits 格式，明確寫出改動範疇與動機。跑過測試就把指令與通過數寫進 commit message
 - 一輪拆成多個 commit 時，每個 commit 後看 `git log --stat -1`，確認內容與 message 相符再做下一個；push 前全部確認完。git 指令之間用 `&&` 串接，前一步失敗就停
