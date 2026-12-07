@@ -46,9 +46,9 @@ usage() {
   --allow-push-main  專案已明寫放行 push main / master 時，hook 不擋 push main / master（force push 與密鑰檔仍擋）；
                     不能和 --no-hooks 併用
   --no-allow-push-main  取消上次的 --allow-push-main
-  --with-design   有使用者介面的專案加：另建 DESIGN.md（介面設計規範）、docs/uiux-exploration.md（上限探索流程）、
-                  docs/uiux-resources.md（外部資源索引）。專案擁有：缺才建、已存在不覆蓋；不加則完全不碰這三個檔
-  --no-design     取消上次的 --with-design（已建的檔不動）
+  --with-design   第一次安裝的預設：建 DESIGN.md（介面設計規範）、docs/uiux-exploration.md（上限探索流程）、
+                  docs/uiux-resources.md（外部資源索引）。專案擁有：缺才建、已存在不覆蓋
+  --no-design     不建這三個檔，也用來取消上次的 design 選項（已建的檔不動）
   --layout root|docs  專案文件（STATE.md、DECISIONS.md、QUESTIONS.md、ROADMAP.md、ROADMAP/、DESIGN.md）放在根目錄或 docs/。
                   沒指定時：清單記過就沿用；專案根目錄已有這些檔或已裝過 kit 就用 root；全新專案用 docs。
                   裝過之後不能切換（腳本不搬既有檔）
@@ -117,7 +117,7 @@ pick_opt() {  # $1=本次值（空＝沒指定）$2=選項名 $3=預設；印出
   if [ -n "$prev" ]; then printf '%s 沿用上次' "$prev"; else printf '%s 預設' "$3"; fi
 }
 read -r WITH_HOOKS HOOKS_FROM <<< "$(pick_opt "$WITH_HOOKS" hooks 1)"
-read -r WITH_DESIGN DESIGN_FROM <<< "$(pick_opt "$WITH_DESIGN" design 0)"
+read -r WITH_DESIGN DESIGN_FROM <<< "$(pick_opt "$WITH_DESIGN" design 1)"
 read -r ALLOW_PUSH_MAIN ALLOW_FROM <<< "$(pick_opt "$ALLOW_PUSH_MAIN" allow-push-main 0)"
 # 文件位置：清單記過就沿用；沒記過時，根目錄已有專案文件或已裝過 kit 就是舊專案（root），否則是全新專案（docs）
 OLD_LAYOUT="$(printf '%s\n' "$OLD_OPTS" | tr ' ' '\n' | sed -nE 's/^layout=(root|docs)$/\1/p' | head -n 1)"
