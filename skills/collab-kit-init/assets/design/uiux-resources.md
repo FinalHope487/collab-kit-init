@@ -26,7 +26,7 @@
 | 資源 | 內容 | 狀態 | 何時用 |
 |---|---|---|---|
 | [Google DESIGN.md](https://github.com/google-labs-code/design.md) | 用一份 Markdown 記錄設計識別（token、元件、規則）的格式規格與範例 | N/V | 要改 `DESIGN.md` 的結構時；範例樣式不是規則 |
-| [Vercel Web Interface Guidelines](https://vercel.com/design/guidelines) | 互動、焦點、表單、狀態、文案、響應式、效能的逐條檢查清單；含深色模式版 | N/V | 建驗收清單時；分開通用條目與 Next.js 專屬條目 |
+| [Vercel Web Interface Guidelines](https://vercel.com/design/guidelines) | 互動、焦點、表單、狀態、文案、響應式、效能的逐條檢查清單；含深色模式版；Markdown 版入口 [design.md](https://vercel.com/design.md) | N/V | 建驗收清單時；分開通用條目與 Next.js 專屬條目 |
 | [AI 前端介面基礎設計規範](https://x.com/zacharyzhang/status/2125643199158817074) | X 貼文：給 AI 生成前端用的基礎規範，Notion 摘要只說「建立品質下限」 | N/L | 想比對其他人的底線條目時；先讀原文 |
 | [WCAG 2](https://www.w3.org/WAI/standards-guidelines/wcag/) | W3C 無障礙標準：對比、重排、鍵盤、觸控目標、錯誤提示等可測條文 | E/V | 判斷可及性門檻或例外時，以條文為準 |
 | [WAI-ARIA APG](https://www.w3.org/WAI/ARIA/apg/) | 對話框、分頁、選單、樹狀等互動元件的鍵盤行為與 ARIA 範例 | E/V | 做自訂互動元件前；能用原生 HTML 就不用 ARIA |
