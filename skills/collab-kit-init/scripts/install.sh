@@ -16,6 +16,7 @@ DRY=0
 # 安裝選項：空字串＝本次沒指定，依序沿用 .collab-kit-manifest 記的上次選項、再退回預設（hook 裝、design 不裝、不放行 push main）
 WITH_HOOKS=""
 WITH_DESIGN=""
+WITH_QUOTA=""
 ALLOW_PUSH_MAIN=""
 LAYOUT=""
 REMOVE_HOOKS=0
@@ -25,9 +26,9 @@ BACKUP_DIR=""
 usage() {
   cat <<'USAGE'
 用法: install.sh [--project DIR] [--dry-run] [--backup-dir DIR] [--no-hooks | --with-hooks | --remove-hooks]
-                  [--allow-push-main | --no-allow-push-main] [--with-design | --no-design] [--layout root|docs] [--plan FILE]
+                  [--allow-push-main | --no-allow-push-main] [--with-design | --no-design] [--with-quota-notice | --no-quota-notice] [--layout root|docs] [--plan FILE]
 
-  安裝選項（hook、design、allow-push-main、layout）記在 .collab-kit-manifest；重裝時沒指定的選項沿用上次，第一次安裝用預設。
+  安裝選項（hook、design、quota-notice、allow-push-main、layout）記在 .collab-kit-manifest；重裝時沒指定的選項沿用上次，第一次安裝用預設。
   報告開頭會列出每個選項的值與來源（本次指定／沿用上次／預設）。
 
   --project DIR   專案根目錄（預設：目前工作目錄）
@@ -49,6 +50,9 @@ usage() {
   --with-design   第一次安裝的預設：建 DESIGN.md（介面設計規範）、docs/uiux-exploration.md（上限探索流程）、
                   docs/uiux-resources.md（外部資源索引）。專案擁有：缺才建、已存在不覆蓋
   --no-design     不建這三個檔，也用來取消上次的 design 選項（已建的檔不動）
+  --with-quota-notice  第一次安裝的預設：裝 Claude Code 的額度提醒 mod 到 .claude/skills/quota-notice/（kit 擁有，每次覆寫）。
+                  5 小時額度用到 50／75／90／97%、每週用到 99% 時把做法交給模型，75% 起擋下新子代理。Codex 不適用
+  --no-quota-notice  不裝，也用來取消上次的選項（已裝的檔不動；要停用就刪掉該資料夾）
   --layout root|docs  專案文件（STATE.md、DECISIONS.md、QUESTIONS.md、ROADMAP.md、ROADMAP/、DESIGN.md）放在根目錄或 docs/。
                   沒指定時：清單記過就沿用；專案根目錄已有這些檔或已裝過 kit 就用 root；全新專案用 docs。
                   裝過之後不能切換（腳本不搬既有檔）
@@ -81,6 +85,8 @@ while [ $# -gt 0 ]; do
     --no-hooks) WITH_HOOKS=0; shift ;;
     --with-design) WITH_DESIGN=1; shift ;;
     --no-design) WITH_DESIGN=0; shift ;;
+    --with-quota-notice) WITH_QUOTA=1; shift ;;
+    --no-quota-notice) WITH_QUOTA=0; shift ;;
     --remove-hooks) REMOVE_HOOKS=1; shift ;;
     --layout)
       LAYOUT="${2:?--layout 需要 root 或 docs}"; shift 2
@@ -118,6 +124,7 @@ pick_opt() {  # $1=本次值（空＝沒指定）$2=選項名 $3=預設；印出
 }
 read -r WITH_HOOKS HOOKS_FROM <<< "$(pick_opt "$WITH_HOOKS" hooks 1)"
 read -r WITH_DESIGN DESIGN_FROM <<< "$(pick_opt "$WITH_DESIGN" design 1)"
+read -r WITH_QUOTA QUOTA_FROM <<< "$(pick_opt "$WITH_QUOTA" quota-notice 1)"
 read -r ALLOW_PUSH_MAIN ALLOW_FROM <<< "$(pick_opt "$ALLOW_PUSH_MAIN" allow-push-main 0)"
 # 文件位置：清單記過就沿用；沒記過時，根目錄已有專案文件或已裝過 kit 就是舊專案（root），否則是全新專案（docs）
 OLD_LAYOUT="$(printf '%s\n' "$OLD_OPTS" | tr ' ' '\n' | sed -nE 's/^layout=(root|docs)$/\1/p' | head -n 1)"
@@ -133,6 +140,10 @@ DOC=""; [ "$LAYOUT" = docs ] && DOC="docs/"
 if [ "$WITH_HOOKS" -eq 0 ] && [ "$ALLOW_PUSH_MAIN" -eq 1 ]; then
   ALLOW_PUSH_MAIN=0; ALLOW_FROM="不裝 hook 時不適用"  # 只會是沿用上次的值：本次同時指定兩者在上面已擋下
 fi
+QUOTA_NAMES=".claude-plugin/plugin.json .gitignore hooks/hooks.json hooks/register.ts types/index.d.ts"
+QUOTA_DIR=".claude/skills/quota-notice"
+QUOTA_FILES=""
+for n in $QUOTA_NAMES; do QUOTA_FILES="$QUOTA_FILES $QUOTA_DIR/$n"; done
 # ---- 預檢：任何東西寫下去之前先確認沒有會讓寫入損壞或中途失敗的狀態 ----
 PROBLEMS=""
 problem() { PROBLEMS="${PROBLEMS}  $1
@@ -240,6 +251,13 @@ if [ -n "$BACKUP_DIR" ]; then
     elif [ -e "$BACKUP_DIR/index.md" ] && [ ! -f "$BACKUP_DIR/index.md" ]; then problem "備份目錄裡的 index.md 存在但不是一般檔案"; fi
   fi
 fi
+if [ "$WITH_QUOTA" -eq 1 ]; then
+  for f in $QUOTA_FILES; do
+    if [ -L "$PROJECT/$f" ]; then problem "$f 是 symlink：腳本不寫入 mod 檔的連結"
+    elif [ -e "$PROJECT/$f" ] && [ ! -f "$PROJECT/$f" ]; then problem "$f 存在但不是一般檔案"; fi
+    check_parent_chain "$f"
+  done
+fi
 if [ "$WITH_HOOKS" -eq 1 ]; then
   if ! command -v python3 >/dev/null 2>&1 || ! python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 7) else 1)' 2>/dev/null; then
     problem "安裝 hook 需要 python3（3.7 以上）：用來合併設定檔與執行 hook。不裝 hook 請加 --no-hooks"
@@ -290,7 +308,7 @@ fi
 PLAN_LINES=""
 if [ -n "$PLAN_FILE" ] && [ -z "$PROBLEMS" ]; then
   if ! PLAN_LINES="$(python3 "$PLAN_PY" --project "$PROJECT" --verify "$PLAN_FILE" \
-      --options "hooks=$WITH_HOOKS design=$WITH_DESIGN allow-push-main=$ALLOW_PUSH_MAIN layout=$LAYOUT" 2>&1)"; then
+      --options "hooks=$WITH_HOOKS design=$WITH_DESIGN allow-push-main=$ALLOW_PUSH_MAIN quota-notice=$WITH_QUOTA layout=$LAYOUT" 2>&1)"; then
     problem "--plan：$PLAN_LINES"; PLAN_LINES=""
   fi
   PLAN_LINES="$(printf '%s\n' "$PLAN_LINES" | tr -d '\r')"
@@ -531,6 +549,10 @@ fi
 for p in "$ASSETS"/procedures/*.md; do
   overwrite_kit_file "$p" "docs/procedures/$(basename "$p")"
 done
+# ---- Claude Code 的額度提醒 mod（預設安裝；--no-quota-notice 時略過）----
+if [ "$WITH_QUOTA" -eq 1 ]; then
+  for n in $QUOTA_NAMES; do overwrite_kit_file "$ASSETS/quota-notice/$n" "$QUOTA_DIR/$n"; done
+fi
 # ---- agent hook 與 git pre-commit（預設安裝；--no-hooks 時略過）----
 if [ "$WITH_HOOKS" -eq 1 ]; then
   for hf in collab_hook.py collab_adapters.py doc_check.py; do
@@ -632,7 +654,9 @@ fi
 # 版本戳＝kit 擁有的檔（規則全文＋程序檔＋hook 檔）的內容雜湊；hook 檔有改，所有專案的版本戳都會變。不用 git 短碼：skill 被複製進專案後，git 會回報專案自己的 commit。
 # 安裝腳本與 merge_hooks.py 也算進來：它們決定裝出什麼。hook 檔逐一列出，不用 hooks/*（會吃到 __pycache__ 之類的目錄）
 KIT_VER="$(cat "$RULES_SRC" "$ASSETS"/procedures/*.md "$ASSETS"/hooks/collab_hook.py "$ASSETS"/hooks/collab_adapters.py \
-  "$ASSETS"/hooks/doc_check.py "$ASSETS"/hooks/pre-commit "$SKILL_DIR/scripts/install.sh" "$MERGE_HOOKS" "$PLAN_PY" | tr -d '\r' | md5sum | cut -c1-12)"
+  "$ASSETS"/hooks/doc_check.py "$ASSETS"/hooks/pre-commit "$SKILL_DIR/scripts/install.sh" "$MERGE_HOOKS" "$PLAN_PY" \
+  "$ASSETS"/quota-notice/.claude-plugin/plugin.json "$ASSETS"/quota-notice/.gitignore "$ASSETS"/quota-notice/hooks/hooks.json \
+  "$ASSETS"/quota-notice/hooks/register.ts "$ASSETS"/quota-notice/types/index.d.ts | tr -d '\r' | md5sum | cut -c1-12)"
 VER_FILE="$PROJECT/.collab-kit-version"
 OLD_VER=""
 if [ -f "$VER_FILE" ]; then OLD_VER="$(tr -d '\r\n' < "$VER_FILE")"; fi
@@ -650,9 +674,21 @@ fi
 # 清單不算進版本戳。加 --no-hooks 時，舊清單裡的 hook 腳本原樣沿用（它們仍是 kit 出貨的檔，只是這次沒裝）。
 # 安裝選項也記在清單（`# option:` 一行），下次重裝沒指定時沿用。MANIFEST、OLD_MAN、OLD_OPTS 在開頭已讀好。
 HOOK_FILES="tools/hooks/collab_hook.py tools/hooks/collab_adapters.py tools/hooks/doc_check.py"
-SHIPPED=" $RULES_REL .collab-kit-version $HOOK_FILES "
+SHIPPED=" $RULES_REL .collab-kit-version $HOOK_FILES $QUOTA_FILES "
 for p in "$ASSETS"/procedures/*.md; do SHIPPED="${SHIPPED}docs/procedures/$(basename "$p") "; done
-NEW_OPTS="hooks=$WITH_HOOKS design=$WITH_DESIGN allow-push-main=$ALLOW_PUSH_MAIN layout=$LAYOUT"
+# kit 自己是 git repo 根（<根>/skills/collab-kit-init）且有 origin 時，記下版本供開工 hook 比對上游
+KIT_LINE=""; KIT_ROOT=""
+if [ "$(git -C "$SKILL_DIR" rev-parse --show-prefix 2>/dev/null)" = "skills/collab-kit-init/" ]; then
+  KIT_URL="$(git -C "$SKILL_DIR" remote get-url origin 2>/dev/null | sed -E 's#^(https?://)[^/]*@#\1#' || true)"
+  KIT_COMMIT="$(git -C "$SKILL_DIR" rev-parse HEAD 2>/dev/null || true)"
+  if [ -n "$KIT_URL" ] && [ -n "$KIT_COMMIT" ]; then
+    KIT_LINE="# kit: $KIT_COMMIT $KIT_URL"
+    KIT_ROOT="$(git -C "$SKILL_DIR" rev-parse --show-toplevel)"
+  fi
+fi
+OLD_KIT_LINE=""
+if [ -f "$MANIFEST" ]; then OLD_KIT_LINE="$(tr -d '\r' < "$MANIFEST" | grep -m 1 '^# kit: ' || true)"; fi
+NEW_OPTS="hooks=$WITH_HOOKS design=$WITH_DESIGN allow-push-main=$ALLOW_PUSH_MAIN quota-notice=$WITH_QUOTA layout=$LAYOUT"
 CARRY=""
 while read -r mh mp; do
   [ -n "${mp:-}" ] || continue
@@ -660,6 +696,8 @@ while read -r mh mp; do
   case "$SHIPPED" in
     *" $mp "*)
       case " $HOOK_FILES " in *" $mp "*) if [ "$WITH_HOOKS" -eq 0 ] && [ "$REMOVE_HOOKS" -eq 0 ]; then CARRY="${CARRY}$mh  $mp
+"; fi ;; esac
+      case " $QUOTA_FILES " in *" $mp "*) if [ "$WITH_QUOTA" -eq 0 ]; then CARRY="${CARRY}$mh  $mp
 "; fi ;; esac ;;
     *)
       if [ -f "$PROJECT/$mp" ] && [ ! -L "$PROJECT/$mp" ]; then
@@ -674,6 +712,7 @@ else
   NEW_MAN="$CARRY"
   for mp in $SHIPPED; do
     case " $HOOK_FILES " in *" $mp "*) [ "$WITH_HOOKS" -eq 1 ] || continue ;; esac
+    case " $QUOTA_FILES " in *" $mp "*) [ "$WITH_QUOTA" -eq 1 ] || continue ;; esac
     # 計畫判為保留或衝突的檔沒寫入：沿用上次記的雜湊，下次比對才看得出專案改過
     case "$(plan_action "$mp")" in
       keep-local|conflict)
@@ -686,20 +725,26 @@ else
 "; fi
   done
   NEW_MAN="$(printf '%s' "$NEW_MAN" | LC_ALL=C sort -k2 -u)"
-  if [ "$NEW_MAN" = "$OLD_MAN" ] && [ "$NEW_OPTS" = "$OLD_OPTS" ]; then
+  if [ "$NEW_MAN" = "$OLD_MAN" ] && [ "$NEW_OPTS" = "$OLD_OPTS" ] && [ "$KIT_LINE" = "$OLD_KIT_LINE" ]; then
     report "清單" ".collab-kit-manifest（未變）"
   else
     { echo "# collab-kit-init 安裝清單：kit 擁有、每次整份覆寫的檔（md5，去 CR）。專案不要改這個檔"
-      echo "# option: $NEW_OPTS"; printf '%s\n' "$NEW_MAN"; } > "$MANIFEST"
+      echo "# option: $NEW_OPTS"; if [ -n "$KIT_LINE" ]; then echo "$KIT_LINE"; fi; printf '%s\n' "$NEW_MAN"; } > "$MANIFEST"
     report "清單" ".collab-kit-manifest（$(printf '%s\n' "$NEW_MAN" | grep -c .) 個檔）"
     mark_touched ".collab-kit-manifest"
   fi
 fi
 
+# 本機 kit 路徑只屬於這台電腦，放 git 目錄不進工作樹
+if [ "$DRY" -eq 0 ] && [ -n "$KIT_ROOT" ] && SRC_FILE="$(git -C "$PROJECT" rev-parse --git-path collab-kit-source 2>/dev/null)"; then
+  case "$SRC_FILE" in /*|[A-Za-z]:*) ;; *) SRC_FILE="$PROJECT/$SRC_FILE" ;; esac
+  printf '%s\n' "$KIT_ROOT" > "$SRC_FILE"
+fi
+
 # ---- 回報 ----
 echo "專案: $PROJECT"
 echo "規則檔: $RULES_REL（$RULES_WHY）"
-echo "安裝選項: hook=$WITH_HOOKS（$HOOKS_FROM）、design=$WITH_DESIGN（$DESIGN_FROM）、allow-push-main=$ALLOW_PUSH_MAIN（$ALLOW_FROM）、layout=$LAYOUT（$LAYOUT_FROM）"
+echo "安裝選項: hook=$WITH_HOOKS（$HOOKS_FROM）、design=$WITH_DESIGN（$DESIGN_FROM）、quota-notice=$WITH_QUOTA（$QUOTA_FROM）、allow-push-main=$ALLOW_PUSH_MAIN（$ALLOW_FROM）、layout=$LAYOUT（$LAYOUT_FROM）"
 if [ -n "$PLAN_FILE" ]; then echo "照計畫安裝: $PLAN_FILE（已重算確認專案與 kit 沒變）"; fi
 if [ "$DRY" -eq 1 ]; then echo "（--dry-run：沒有寫入任何東西）"; fi
 echo

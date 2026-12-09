@@ -12,6 +12,7 @@ disable-model-invocation: true
 |---|---|---|
 | kit | 規則檔（`AGENTS.md`）、`docs/procedures/*.md`、`.collab-kit-version`、`.collab-kit-manifest` | 每次整份覆寫。規則檔內容不同時舊檔留成 `.bak`（或備份到 `--backup-dir`）。專案不改這些檔 |
 | 專案 | `STATE.md`、`DECISIONS.md`、`QUESTIONS.md`、`ROADMAP.md`、`ROADMAP/`、`docs/spec.md`、`docs/plans/`、`docs/project-rules.md`、`docs/testing.md`、`docs/cold-review.md`、`tools/outline.py` | 缺才建，已存在不覆蓋 |
+| kit（預設裝） | `.claude/skills/quota-notice/` | Claude Code 的額度提醒 mod，每次整份覆寫；加 `--no-quota-notice` 不裝 |
 | 專案（預設建） | `DESIGN.md`、`docs/uiux-exploration.md`、`docs/uiux-resources.md` | 缺才建，已存在不覆蓋；加 `--no-design` 就完全不碰 |
 | 專案 | `CLAUDE.md` | 只保證它匯入 `AGENTS.md` 與 `STATE.md`。不存在就新建；已有 `@` 匯入時保留原內容、只補缺的行；完全沒有 `@` 匯入時換成兩行匯入並留 `.bak` |
 
@@ -38,11 +39,13 @@ disable-model-invocation: true
 ## 步驟 1：跑腳本
 
 ```bash
-bash <本 skill 目錄>/scripts/install.sh --project <專案根目錄> [--backup-dir <專案外的目錄>] [--no-hooks | --remove-hooks] [--no-design] [--layout root|docs] [--plan <計畫檔>] [--dry-run]
+bash <本 skill 目錄>/scripts/install.sh --project <專案根目錄> [--backup-dir <專案外的目錄>] [--no-hooks | --remove-hooks] [--no-design] [--no-quota-notice] [--layout root|docs] [--plan <計畫檔>] [--dry-run]
 ```
 
 - 文件位置（`--layout`）：全新專案預設 `docs`，`STATE.md`、`DECISIONS.md`、`QUESTIONS.md`、`ROADMAP.md`、`ROADMAP/`、`DESIGN.md` 建在 `docs/` 底下，`CLAUDE.md` 匯入 `@docs/STATE.md`；根目錄已有這些檔或已裝過 kit 的專案用 `root`。記在 `.collab-kit-manifest`，裝過之後不能切換（腳本不搬既有檔）。下面寫的這些檔名，`docs` 配置時都在 `docs/` 底下
 - 重裝已裝過 kit 的專案：先跑 `python3 <本 skill 目錄>/scripts/plan.py --project <專案根目錄> --json <專案外的暫存檔>`，看摘要。`same`／`update`／`create` 照裝；`keep-local`（只有專案改過）與 `conflict`（兩邊都改）把摘要裡的檔名與差異列給 user。再用 `--plan <同一份計畫檔>` 安裝：計畫之後 kit 版本、安裝選項或任一檔變了會中止。`--plan` 只用於選項不變的重裝；要改選項（含 `--no-hooks`、`--remove-hooks`）就不帶 `--plan`，`keep-local`、`conflict` 的檔不覆寫
+- 額度提醒 mod（只給 Claude Code，預設裝，不另外問）：5 小時額度已用 50% 起減少非必要探索，75% 起擋下新子代理，90% 起審查只讀結論，97% 與每週 99% 收尾寫交接、不 commit；重設前 30 分鐘內不送新提醒。裝完在回報裡告訴 user 它會擋子代理；不要的專案加 `--no-quota-notice`（已裝的要刪 `.claude/skills/quota-notice/` 才停用）
+- kit 新版偵測（隨 hook）：每個 session 開工時向安裝清單記的上游（`git ls-remote`，最多等 4 秒，連不上就略過）查版本，有新版就要 agent 問 user「安裝／稍後／略過此版本」。略過只記在這台電腦的 `.git/`。`--no-hooks` 的專案不檢查；已安裝的專案要重裝一次才會開始檢查
 - `--remove-hooks`：移除先前裝的 hook（設定裡的項目、安裝清單列過的 `tools/hooks/` kit 腳本、kit 裝的 `pre-commit`；專案改過的先備份）。會刪檔，只在 user 明說要移除 hook 時用。`--no-hooks` 只是這次不裝，不移除
 
 - 第一次安裝（`.collab-kit-manifest` 沒有 `# option:` 行）先用內建問答工具一次問 user 兩題：要不要裝 hook、介面給誰用。介面設計文件預設安裝，user 說不要才加 `--no-design`。依答案加 `--no-hooks`，受眾寫進 `docs/uiux-exploration.md` 第 7 節。選項由腳本記在 `.collab-kit-manifest`，重裝時沿用，不再問也不重新判斷（報告的〈安裝選項〉列出值與來源）；這兩題以外的事不另外問，但授權、衝突、資料遺失風險照常要問。裝了 design 時：（1）在 `STATE.md` 檔案地圖加一列 `DESIGN.md`，寫明「涉及 UI、UX、樣式、版面或視覺元件時先讀」，讓 UI 工作找得到它（`AGENTS.md` 是 kit 擁有，不為此改）；（2）`docs/uiux-exploration.md` 第 7 節「本專案情境」其餘若還是模板佔位，依 `docs/spec.md` 與原始碼填寫，已填過的內容保留不動，取不到的在 `QUESTIONS.md` 開題。`DESIGN.md` 要 user 明確同意這次修改才改，照 `AGENTS.md`〈禁止，除非 user 主動要求〉

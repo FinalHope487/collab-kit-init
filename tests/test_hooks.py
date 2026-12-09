@@ -567,6 +567,63 @@ def commit_all(repo, message="c"):
     git(repo, "-c", "user.email=a@b", "-c", "user.name=t", "commit", "-q", "-m", message)
 
 
+class KitUpdate(unittest.TestCase):
+    def setUp(self):
+        self.kit = new_repo()  # 當成本機 kit，同時當上游
+        self.old = self.release("skills/rules.md", "v1")
+        self.repo = new_repo()
+        self.record(self.old, self.kit)
+        self.put(os.path.join(self.repo, ".git", "collab-kit-source"), self.kit)
+
+    def put(self, path, text):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(text + "\n")
+
+    def release(self, name, text):
+        self.put(os.path.join(self.kit, name), text)
+        git(self.kit, "add", "-A")
+        git(self.kit, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", text)
+        return run(["git", "rev-parse", "HEAD"], cwd=self.kit).stdout.strip()
+
+    def record(self, commit, url):
+        self.put(os.path.join(self.repo, ".collab-kit-manifest"), "# kit: %s %s" % (commit, url))
+
+    def start(self, source="startup", agent="claude"):
+        done = hook(agent, {"hook_event_name": "SessionStart", "cwd": self.repo, "source": source})
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return done.stdout
+
+    def test_asks_only_for_newer_install_content(self):
+        self.assertNotIn("collab kit 上游", self.start())
+        self.release("README.md", "docs only")
+        self.assertNotIn("collab kit 上游", self.start())
+        new = self.release("skills/rules.md", "v2")
+        for agent in ("claude", "codex"):
+            out = self.start(agent=agent)
+            self.assertIn("略過此版本", out)
+            self.assertIn("--skip-update " + new, out)
+        self.assertNotIn("collab kit 上游", self.start(source="compact"))
+
+    def test_skip_silences_that_version_only(self):
+        new = self.release("skills/rules.md", "v2")
+        done = run([sys.executable, CORE, "--skip-update", new, "--project", self.repo])
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertNotIn("collab kit 上游", self.start())
+        self.release("skills/rules.md", "v3")
+        self.assertIn("collab kit 上游", self.start())
+
+    def test_quiet_when_local_is_ahead_or_upstream_unreachable(self):
+        new = self.release("skills/rules.md", "v2")
+        upstream = new_repo()
+        run(["git", "fetch", "-q", self.kit, self.old], cwd=upstream)
+        git(upstream, "reset", "-q", "--hard", self.old)
+        self.record(new, upstream)
+        self.assertNotIn("collab kit 上游", self.start())
+        self.record(self.old, os.path.join(self.repo, "no-such-remote"))
+        self.assertNotIn("collab kit 上游", self.start())
+
+
 class CloseRound(unittest.TestCase):
     """PostToolUse 記下檔案工具改過的檔，Stop 時還沒 commit 就擋一次。"""
 
@@ -1148,7 +1205,7 @@ class InstallWithHooks(unittest.TestCase):
         return sorted(out)
 
     def test_no_hooks_flag_touches_no_hooks(self):
-        done = self.install("--no-hooks")
+        done = self.install("--no-hooks", "--no-quota-notice")
         self.assertEqual(done.returncode, 0, done.stderr)
         for rel in (".claude", ".codex", "tools/hooks"):
             self.assertFalse(os.path.exists(os.path.join(self.repo, rel)), rel)

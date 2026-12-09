@@ -37,7 +37,7 @@ check "腳本結束碼 0" "[ $RC -eq 0 ]"
 check "預設安裝 hook：tools/hooks、兩份設定檔、pre-commit 都在" "[ -f \"\$P/tools/hooks/collab_hook.py\" ] && [ -f \"\$P/.claude/settings.json\" ] && [ -f \"\$P/.codex/hooks.json\" ] && [ -f \"\$P/.git/hooks/pre-commit\" ]"
 check "報告有〈安裝的 hook〉並逐項列出事件與設定檔" "grep -q '== 安裝的 hook' \"\$WORK/fresh.out\" && grep -q '.claude/settings.json（claude）' \"\$WORK/fresh.out\" && grep -q '.codex/hooks.json（codex）' \"\$WORK/fresh.out\" && grep -qF -- '- PreToolUse（matcher: ^(?:Bash|PowerShell|Edit|Write|MultiEdit|Read|mcp__.*(?:browser|playwright|devtools|cua_repl).*)\$）：' \"\$WORK/fresh.out\" && grep -q -- '- Stop：' \"\$WORK/fresh.out\""
 P2="$WORK/fresh-nohooks"; mkdir -p "$P2"; git -C "$P2" init -q
-bash "$INSTALL" --layout root --project "$P2" --no-hooks > "$WORK/nohooks.out" 2>&1; RC=$?
+bash "$INSTALL" --layout root --project "$P2" --no-hooks --no-quota-notice > "$WORK/nohooks.out" 2>&1; RC=$?
 check "--no-hooks：結束碼 0，報告寫『未安裝 hook』" "[ $RC -eq 0 ] && grep -q '未安裝 hook' \"\$WORK/nohooks.out\""
 check "--no-hooks：沒有 tools/hooks、.claude、.codex、pre-commit" "[ ! -e \"\$P2/tools/hooks\" ] && [ ! -e \"\$P2/.claude\" ] && [ ! -e \"\$P2/.codex\" ] && [ ! -e \"\$P2/.git/hooks/pre-commit\" ]"
 P2="$WORK/nogit-default"; mkdir -p "$P2"
@@ -387,7 +387,9 @@ check "清單不列專案擁有的檔（STATE.md、QUESTIONS.md、CLAUDE.md、do
 check "清單不列自己" "! grep -q 'collab-kit-manifest' \"\$M\""
 SCRIPTS="$KIT/skills/collab-kit-init/scripts"
 EXPECT_VER="$(cat "$RULES_SRC" "$ASSETS"/procedures/*.md "$ASSETS"/hooks/collab_hook.py "$ASSETS"/hooks/collab_adapters.py \
-  "$ASSETS"/hooks/doc_check.py "$ASSETS"/hooks/pre-commit "$SCRIPTS/install.sh" "$SCRIPTS/merge_hooks.py" "$SCRIPTS/plan.py" | tr -d '\r' | md5sum | cut -c1-12)"
+  "$ASSETS"/hooks/doc_check.py "$ASSETS"/hooks/pre-commit "$SCRIPTS/install.sh" "$SCRIPTS/merge_hooks.py" "$SCRIPTS/plan.py" \
+  "$ASSETS"/quota-notice/.claude-plugin/plugin.json "$ASSETS"/quota-notice/.gitignore "$ASSETS"/quota-notice/hooks/hooks.json \
+  "$ASSETS"/quota-notice/hooks/register.ts "$ASSETS"/quota-notice/types/index.d.ts | tr -d '\r' | md5sum | cut -c1-12)"
 check "版本戳不含清單（只算規則、程序、hook 資產、install.sh、merge_hooks.py、plan.py）" "grep -qx \"\$EXPECT_VER\" \"\$P/.collab-kit-version\""
 printf 'old\n' > "$P/docs/procedures/retired-same.md"
 printf 'edited\n' > "$P/docs/procedures/retired-edited.md"
@@ -448,7 +450,7 @@ done <<< "$REPO_FILES"
 check "整個 repo 不提 chatgpt／sonnet；codex 只允許出現在 hook 相關檔（命中請見括號）（命中:${ext:- 無}）" "[ -z \"\$ext\" ]"
 priv="$(grep -il 'HANDOFF' "$KIT/README.md" 2>/dev/null)"
 check "README 不提已刪的 HANDOFF" "[ -z \"\$priv\" ]"
-plat="$(grep -rilE 'AskUserQuestion|subagent' "$ASSETS" "$KIT/skills/collab-kit-init/SKILL.md" 2>/dev/null | tr '\n' ' ')"
+plat="$(grep -rilE --exclude-dir=quota-notice 'AskUserQuestion|subagent' "$ASSETS" "$KIT/skills/collab-kit-init/SKILL.md" 2>/dev/null | tr '\n' ' ')"
 check "assets 與 SKILL.md 不含單一平台專有詞（命中:${plat:- 無}）" "[ -z \"\$plat\" ]"
 check "規則檔第一行就是先讀 STATE.md" "[ \"\$(head -n 1 \"\$RULES_SRC\")\" = '開工第一件事：先讀 \`STATE.md\`。' ]"
 # 文字契約：規則與程序裡會改變 agent 行為的條文。一列一條：has（要出現）／lacks（不得出現）、檔案代號、
@@ -543,12 +545,12 @@ check "--help 說明 --with-design" "bash \"\$INSTALL\" --help | grep -q -- '--w
 echo "== 安裝選項沿用、本地改過的 kit 檔先備份 =="
 O="$WORK/options"; mkdir -p "$O"; git -C "$O" init -q
 bash "$INSTALL" --layout root --project "$O" --no-hooks --with-design > "$WORK/opt1.out" 2>&1; RC=$?
-check "第一次安裝把選項記進清單，報告標本次指定" "[ $RC -eq 0 ] && grep -qx '# option: hooks=0 design=1 allow-push-main=0 layout=root' \"\$O/.collab-kit-manifest\" && grep -q 'hook=0（本次指定）' \"\$WORK/opt1.out\""
+check "第一次安裝把選項記進清單，報告標本次指定" "[ $RC -eq 0 ] && grep -qx '# option: hooks=0 design=1 allow-push-main=0 quota-notice=1 layout=root' \"\$O/.collab-kit-manifest\" && grep -q 'hook=0（本次指定）' \"\$WORK/opt1.out\""
 rm "$O/docs/uiux-resources.md"
 bash "$INSTALL" --layout root --project "$O" > "$WORK/opt2.out" 2>&1; RC=$?
 check "重裝不帶參數：沿用 --no-hooks 與 --with-design（補回缺的 design 檔、不裝 hook）" "[ $RC -eq 0 ] && grep -q 'hook=0（沿用上次）' \"\$WORK/opt2.out\" && [ -f \"\$O/docs/uiux-resources.md\" ] && [ ! -e \"\$O/tools/hooks\" ]"
 bash "$INSTALL" --layout root --project "$O" --no-design > "$WORK/opt3.out" 2>&1; RC=$?
-check "--no-design 覆蓋上次的選項並記下" "[ $RC -eq 0 ] && grep -qx '# option: hooks=0 design=0 allow-push-main=0 layout=root' \"\$O/.collab-kit-manifest\""
+check "--no-design 覆蓋上次的選項並記下" "[ $RC -eq 0 ] && grep -qx '# option: hooks=0 design=0 allow-push-main=0 quota-notice=1 layout=root' \"\$O/.collab-kit-manifest\""
 echo "專案自己加的一行" >> "$O/docs/procedures/questions.md"
 cp "$O/docs/procedures/questions.md" "$WORK/questions-local.md"
 bash "$INSTALL" --layout root --project "$O" --dry-run > "$WORK/opt4.out" 2>&1; RC=$?
@@ -670,5 +672,36 @@ check "--remove-hooks：不在安裝清單的同名 hook 檔不刪" "[ $RC4 -eq 
 check "移除後重裝沿用不裝" "[ $RC -eq 0 ] && grep -q 'hook=0（沿用上次）' \"\$WORK/rm3.out\" && [ ! -e \"\$R/tools/hooks\" ]"
 
 echo
+QN="$WORK/quota"; mkdir -p "$QN"; git -C "$QN" init -q
+bash "$INSTALL" --layout root --project "$QN" > "$WORK/qn1.out" 2>&1; RC=$?
+check "預設裝額度提醒 mod（不含測試檔），清單列入" "[ $RC -eq 0 ] && cmp -s \"\$KIT/skills/collab-kit-init/assets/quota-notice/hooks/register.ts\" \"\$QN/.claude/skills/quota-notice/hooks/register.ts\" && [ -f \"\$QN/.claude/skills/quota-notice/.claude-plugin/plugin.json\" ] && [ ! -e \"\$QN/.claude/skills/quota-notice/hooks/register.test.ts\" ] && grep -q '  .claude/skills/quota-notice/hooks/register.ts\$' \"\$QN/.collab-kit-manifest\""
+echo "// 專案改的" >> "$QN/.claude/skills/quota-notice/hooks/register.ts"
+bash "$INSTALL" --layout root --project "$QN" --no-quota-notice > "$WORK/qn2.out" 2>&1; RC=$?
+check "--no-quota-notice：不覆寫已裝的 mod、清單沿用雜湊、記下 0" "[ $RC -eq 0 ] && grep -q '專案改的' \"\$QN/.claude/skills/quota-notice/hooks/register.ts\" && grep -q '  .claude/skills/quota-notice/hooks/register.ts\$' \"\$QN/.collab-kit-manifest\" && grep -q '^# option: .*quota-notice=0' \"\$QN/.collab-kit-manifest\" && ! grep -q '孤兒.*quota-notice' \"\$WORK/qn2.out\""
+bash "$INSTALL" --layout root --project "$QN" > "$WORK/qn3.out" 2>&1; RC=$?
+check "重裝沿用 quota-notice=0" "[ $RC -eq 0 ] && grep -q 'quota-notice=0（沿用上次）' \"\$WORK/qn3.out\" && grep -q '專案改的' \"\$QN/.claude/skills/quota-notice/hooks/register.ts\""
+bash "$INSTALL" --layout root --project "$QN" --with-quota-notice > "$WORK/qn4.out" 2>&1; RC=$?
+check "--with-quota-notice：覆寫改過的 mod 前先備份" "[ $RC -eq 0 ] && grep -q '專案改的' \"\$QN/.claude/skills/quota-notice/hooks/register.ts.bak\" && ! grep -q '專案改的' \"\$QN/.claude/skills/quota-notice/hooks/register.ts\""
+sed -i '/^# option:/d' "$QN/.collab-kit-manifest"
+python3 "$PLAN" --project "$QN" --json "$WORK/plan-qn.json" > /dev/null 2>&1
+bash "$INSTALL" --layout root --project "$QN" --plan "$WORK/plan-qn.json" > "$WORK/qn5.out" 2>&1; RC=$?
+check "舊清單沒記選項：不帶選項的 --plan 照預設通過" "[ $RC -eq 0 ]"
+
+QK="$(sed -n 's/^# kit: //p' "$QN/.collab-kit-manifest")"
+check "清單記 kit commit，git 目錄記本機 kit 路徑" "[ \"\${QK%% *}\" = \"\$(git -C \"\$KIT\" rev-parse HEAD)\" ] && [ -f \"\$QN/.git/collab-kit-source\" ]"
+CR="$WORK/credkit"; mkdir -p "$CR"; git -C "$CR" init -q; cp -r "$KIT/skills" "$CR/skills"
+git -C "$CR" add -A; git -C "$CR" -c user.name=t -c user.email=t@t commit -qm kit
+git -C "$CR" remote add origin 'https://user:p@ss@example.com/x/kit.git'
+CP="$WORK/credproj"; mkdir -p "$CP"; git -C "$CP" init -q
+bash "$CR/skills/collab-kit-init/scripts/install.sh" --layout root --project "$CP" > "$WORK/cred.out" 2>&1; RC=$?
+check "上游網址的帳密（含密碼裡的 @）不進清單" "[ $RC -eq 0 ] && grep -qx \"# kit: \$(git -C \"\$CR\" rev-parse HEAD) https://example.com/x/kit.git\" \"\$CP/.collab-kit-manifest\" && ! grep -q 'p@ss\|user:' \"\$CP/.collab-kit-manifest\""
+git -C "$CR" remote remove origin
+CQ="$WORK/credproj2"; mkdir -p "$CQ"; git -C "$CQ" init -q
+bash "$CR/skills/collab-kit-init/scripts/install.sh" --layout root --project "$CQ" > "$WORK/cred2.out" 2>&1; RC=$?
+check "kit 沒有 origin：清單不記 kit 行，也不寫本機路徑" "[ $RC -eq 0 ] && ! grep -q '^# kit:' \"\$CQ/.collab-kit-manifest\" && [ ! -e \"\$CQ/.git/collab-kit-source\" ]"
+NH="$WORK/nohook-quota"; mkdir -p "$NH"; git -C "$NH" init -q
+bash "$INSTALL" --layout root --project "$NH" --no-hooks > "$WORK/nohook-quota.out" 2>&1; RC=$?
+check "單獨 --no-hooks：不寫 hook 設定與腳本，額度提醒 mod 照裝" "[ $RC -eq 0 ] && [ ! -e \"\$NH/.claude/settings.json\" ] && [ ! -e \"\$NH/.codex\" ] && [ ! -e \"\$NH/tools/hooks\" ] && [ -f \"\$NH/.claude/skills/quota-notice/hooks/register.ts\" ]"
+
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

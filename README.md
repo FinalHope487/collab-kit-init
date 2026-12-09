@@ -59,6 +59,7 @@ skills/collab-kit-init/
 ├── assets/outline.py               → tools/outline.py
 ├── assets/design/                  → DESIGN.md、docs/uiux-*.md（預設安裝，--no-design 不裝）
 ├── assets/hooks/                   → tools/hooks/、git pre-commit（預設安裝，--no-hooks 不裝）
+├── assets/quota-notice/            → .claude/skills/quota-notice/（Claude Code 額度提醒 mod，預設安裝，--no-quota-notice 不裝；測試：claude plugin test）
 ├── scripts/merge_hooks.py          把 hooks 區塊合併進各 agent 的設定檔（見〈hook〉）
 └── assets/environment.md           需要時手動複製成 docs/environment.md
 ```

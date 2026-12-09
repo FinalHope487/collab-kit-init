@@ -72,6 +72,10 @@ def read_manifest(project):
     return hashes, options
 
 
+QUOTA_DIR = ".claude/skills/quota-notice/"
+QUOTA_NAMES = (".claude-plugin/plugin.json", ".gitignore", "hooks/hooks.json", "hooks/register.ts", "types/index.d.ts")
+
+
 def shipped(options):
     """kit 這版會寫入的 kit 擁有檔：[(專案相對路徑, 來源)]。上次選了不裝 hook 就不列 hook 檔。"""
     files = [("AGENTS.md", os.path.join(ASSETS, "agents-rules.md"))]
@@ -81,6 +85,8 @@ def shipped(options):
             files.append(("docs/procedures/" + name, os.path.join(proc, name)))
     if options.get("hooks", "1") != "0":
         files += [("tools/hooks/" + name, os.path.join(ASSETS, "hooks", name)) for name in HOOK_FILES]
+    if options.get("quota-notice", "1") != "0":
+        files += [(QUOTA_DIR + name, os.path.join(ASSETS, "quota-notice", *name.split("/"))) for name in QUOTA_NAMES]
     return files
 
 
@@ -125,7 +131,7 @@ def kit_version():
     return {"commit": commit or None, "scripts": scripts.hexdigest()}
 
 
-OPTION_DEFAULTS = {"hooks": "1", "design": "0", "allow-push-main": "0"}  # 與 install.sh 的預設相同
+OPTION_DEFAULTS = {"hooks": "1", "design": "1", "allow-push-main": "0", "quota-notice": "1"}  # 與 install.sh 的預設相同
 
 
 def option_mismatch(saved, given):
@@ -157,6 +163,8 @@ def build(project):
             continue
         if rel.startswith("tools/hooks/") and options.get("hooks") == "0":
             continue  # 這次不裝 hook：install.sh 照樣沿用清單裡的 hook 腳本，不算孤兒
+        if rel.startswith(QUOTA_DIR) and options.get("quota-notice") == "0":
+            continue
         files.append({"path": rel, "action": "orphan", "base_hash": hashes[rel],
                       "local_hash": text_hash(dest), "new_hash": None})
     kit = kit_version()
