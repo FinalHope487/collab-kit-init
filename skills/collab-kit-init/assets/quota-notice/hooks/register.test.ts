@@ -34,6 +34,11 @@ test('5 小時四階各送一次，同一階不重複', async ($, on) => {
   for (const [used, words] of [[50, '用搜尋定位'], [75, '不開新的子代理'], [90, '只讀總結和阻擋項'], [97, '不要 commit']] as const) {
     await $.session.measure(reading(five(used)))
     expect(texts().at(-1)).toContain(words)
+    if (used === 75 || used === 90) {
+      expect(texts().at(-1)).toContain('docs/testing.md')
+      expect(texts().at(-1)).toContain('禁止因 commit 加跑全套')
+      expect(texts().at(-1)).toContain('全域影響仍跑全套')
+    }
   }
   await $.session.measure(reading(five(98)))
   expect(texts().length).toBe(4)

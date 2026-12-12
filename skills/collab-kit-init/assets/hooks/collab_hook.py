@@ -22,7 +22,7 @@
                 記進 git 目錄（`git rev-parse --git-path collab-close-round`），不寫工作樹。
                 shell 工具（Bash／PowerShell）：同一 session 同一程式先失敗、後用不同指令成功時，記一筆
                 「成功方法」候選到 git 目錄的 `collab-recipes/`（只記指令、平台與時間，不存輸出），
-                等冷審查一起判斷要不要寫進 docs/troubleshooting.md。拿不到結束碼的平台不記（欄位未實機驗證）
+                等專項整理時判斷要不要寫進 docs/troubleshooting.md。拿不到結束碼的平台不記（欄位未實機驗證）
   Stop          本 session 用檔案工具改過、還沒 commit 的檔還在，就擋一次結束回合，提醒照
                 docs/procedures/close-round.md 收尾。有開工基線時另外列出：開工後才變成未提交的其他檔
                 （shell 或別的 session 改的），以及開工後 ROADMAP.md、ROADMAP/ 新增的行（要 agent 確認是否本輪該做）；
@@ -907,7 +907,7 @@ def shown_list(items, sep="、"):
     return sep.join(items[:SHOWN]) + ("等共 %d 個" % len(items) if len(items) > SHOWN else "")
 
 
-# ---- 成功方法候選（PostToolUse 記、冷審查判斷）----
+# ---- 成功方法候選（PostToolUse 記、專項整理時判斷）----
 RECIPE_STORE = "collab-recipes"
 FAILURE_STORE = "collab-last-failure"
 _TRIVIAL_PROGRAMS = {"cd", "pushd", "popd", "echo", "printf", "export", "set", "true", "false", ":", "source", ".", "sleep"}
