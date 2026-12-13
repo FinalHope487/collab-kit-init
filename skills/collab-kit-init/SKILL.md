@@ -18,6 +18,10 @@ disable-model-invocation: true
 
 專案專屬的規則寫進 `docs/project-rules.md`，不寫進規則檔或 `docs/procedures/`：那兩處下次升級會被覆寫。
 
+## 選裝 JavaScript 靜態分析
+
+只在 user 要求時加 `--with-js-lint`。只補建專案擁有的 `tools/lint-indexed-call.mjs`，重裝不覆蓋。依驗證程序另確認 ESLint 相依與入口授權。接法見 kit README〈JavaScript 靜態分析〉。
+
 ## 這個 skill 的資源
 
 | 檔案 | 用途 |

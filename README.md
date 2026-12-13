@@ -130,6 +130,20 @@ Codex 從專案根目錄往下，把沿途每一層的 `AGENTS.md`（含 `AGENTS
 
 只在需要評估方法時做這項比較，依既有授權與預算選規模，不加入日常建置。
 
+## JavaScript 靜態分析
+
+安裝時加 `--with-js-lint` 只補建 `tools/lint-indexed-call.mjs`，不安裝套件、不改執行流程。專案自行維護這份檔案。取得授權後，在使用 ESLint 10 的專案將下列物件加入 flat config。
+
+```js
+import rule from './tools/lint-indexed-call.mjs';
+export default [{
+  plugins: { kit: { rules: { 'indexed-call': rule } } },
+  rules: { 'kit/indexed-call': 'warn' },
+}];
+```
+
+規則提示 `rows.every((x, i) => x === solve(plan)[i])` 這類可疑重算。只看直接索引與簡單外部輸入，不推斷函式成本、純度或別名。先確認副作用再調整。入口選擇見驗證程序。以 `node tests/indexed-call.mjs <已安裝 ESLint 的專案根目錄>` 驗證正反例。
+
 ## 測試
 
 ```bash
