@@ -28,7 +28,7 @@ disable-model-invocation: true
 |---|---|
 | `scripts/install.sh` | 實際寫檔的腳本。跑它，不要自己一個一個複製 |
 | `assets/agents-rules.md` | 規則全文：不隨專案進度改變的規則，加一張程序觸發表 |
-| `assets/procedures/` | 六個程序檔：提問、驗證、改資料格式、委派、收尾與推送、雜務 |
+| `assets/procedures/` | 按需讀取的程序，包含模型分級與委派。觸發條件見規則全文〈程序〉 |
 | `assets/STATE.md` | 專案現況的模板：目標、生效中的契約、下一步、停損訊號、檔案地圖、測試指令 |
 | `assets/DECISIONS.md` | 決策表的模板：一個決定一行 |
 | `assets/spec.md`、`assets/plans-README.md` | `docs/spec.md` 與 `docs/plans/README.md` 的模板 |

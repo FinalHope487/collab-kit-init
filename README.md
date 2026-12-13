@@ -21,7 +21,7 @@ kit 擁有，每次安裝整份覆寫：
 | 檔案 | 作用 |
 |---|---|
 | 規則檔 | 一律是 `AGENTS.md`，只讀 `AGENTS.md` 的 agent 也讀得到。內容是 `assets/agents-rules.md` 全文。內容不同時舊檔留成 `.bak` |
-| `docs/procedures/` | `questions.md`、`verification.md`、`data-format.md`、`delegation.md`、`close-round.md`、`chores.md` |
+| `docs/procedures/` | `questions.md`、`verification.md`、`data-format.md`、`model-selection.md`、`delegation.md`、`workflow.md`、`close-round.md`、`chores.md` |
 | `.collab-kit-version` | 規則全文加程序檔的內容雜湊（12 位）。兩個專案的值相同，代表裝的是同一版 |
 
 專案擁有，缺才建，已存在不覆蓋：

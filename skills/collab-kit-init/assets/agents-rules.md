@@ -82,6 +82,7 @@
 | 要問 user；執行中碰到要問的事；user 答了 `QUESTIONS.md` 的題 | `docs/procedures/questions.md` |
 | 要改程式、測試、文件或設定，依檔首指引分段讀 | `docs/procedures/verification.md` |
 | 改動後既有存檔可能讀不起來，或 Schema 變了 | `docs/procedures/data-format.md` |
+| 要替任務選模型或寫跨模型交接計畫 | `docs/procedures/model-selection.md` |
 | 要把工作交給 fork、子代理或另一個 agent 工具 | `docs/procedures/delegation.md` |
 | 本輪是重複性工作：同樣步驟要對多個對象做，或要續跑上次的批次 | `docs/procedures/workflow.md` |
 | 本輪修改過檔案，進入任務收尾或要 commit／push，依檔首指引分段讀 | `docs/procedures/close-round.md` |
