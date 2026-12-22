@@ -24,9 +24,9 @@
                 「成功方法」候選到 git 目錄的 `collab-recipes/`（只記指令、平台與時間，不存輸出），
                 等專項整理時判斷要不要寫進 docs/troubleshooting.md。拿不到結束碼的平台不記（欄位未實機驗證）
   Stop          本 session 用檔案工具改過、還沒 commit 的檔還在，就擋一次結束回合，提醒照
-                docs/procedures/close-round.md 收尾。有開工基線時另外列出：開工後才變成未提交的其他檔
-                （shell 或別的 session 改的），以及開工後 ROADMAP.md、ROADMAP/ 新增的行（要 agent 確認是否本輪該做）；
-                這兩項同樣內容只提醒一次。QUESTIONS.md 有本 session 開工注入或先前提醒都沒列過的未答題時，
+                docs/procedures/close-round.md 收尾；同一批編輯只提醒一次，再改過才再提醒。
+                開工後才變成未提交的其他檔（shell 或別的 session 改的），以及開工後 ROADMAP.md、ROADMAP/ 新增的行，
+                只在本來就要擋時順便列出，不單獨擋：它們多半不是本輪的事，為此續跑一次只是浪費額度。QUESTIONS.md 有本 session 開工注入或先前提醒都沒列過的未答題時，
                 也擋一次，要 agent 在結束前用內建問答工具問完（每題同一 session 只提醒一次）。只提醒，不 commit、不 push。
                 stop_hook_active（已續跑過一次）或 background_tasks（只是暫停等背景工作）時不擋
   PreToolUse    - Bash／PowerShell：
@@ -1051,22 +1051,37 @@ def uncommitted_edits(root, store):
     return sorted(left)
 
 
+def new_edits(root, session_id, store, left):
+    """left 裡有上次提醒之後才編輯過的檔時為真，並記下這次提醒過的內容。"""
+    if not left:
+        return False
+    marks = []
+    for name in sorted(os.listdir(store)):
+        with open(os.path.join(store, name), encoding="utf-8") as handle:
+            marks.append(handle.read())
+    path = store_path(root, BASELINE_STORE, session_id) + ".edits"
+    old = load_shown(path) if os.path.isfile(path) else []
+    write_atomic(path, json.dumps(marks, ensure_ascii=False))
+    return any(m not in old for m in marks)
+
+
 def stop(data, root):
     reply = {}
     session_id = data.get("session_id")
     if isinstance(session_id, str) and session_id:
-        left = uncommitted_edits(root, close_round_store(root, session_id))
+        store = close_round_store(root, session_id)
+        left = uncommitted_edits(root, store)
         if not data.get("stop_hook_active") and not data.get("background_tasks"):
-            notes = [REMINDER.format(files=shown_list(left))] if left else []
-            try:
-                notes += baseline_reminders(root, session_id, left)
-            except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
-                sys.stderr.write("collab_hook: 開工基線比對失敗（%s），只做檔案工具的收尾提醒\n" % exc)
+            notes = [REMINDER.format(files=shown_list(left))] if new_edits(root, session_id, store, left) else []
             try:
                 notes += questions_reminder(root, session_id)
             except (OSError, RuntimeError, subprocess.SubprocessError, ValueError) as exc:
                 sys.stderr.write("collab_hook: 未答題比對失敗（%s），略過結束前提問\n" % exc)
             if notes:
+                try:
+                    notes += baseline_reminders(root, session_id, left)
+                except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+                    sys.stderr.write("collab_hook: 開工基線比對失敗（%s），不列其他檔\n" % exc)
                 reply = {"decision": "block", "reason": "\n".join(notes)}
     emit(json.dumps(reply, ensure_ascii=False))  # Codex 的 Stop 即使放行也要 JSON
     return 0

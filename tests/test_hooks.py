@@ -664,32 +664,39 @@ class CloseRound(unittest.TestCase):
         reason = self.stop()
         self.assertIn("a.txt", reason)
         self.assertIn("docs/procedures/close-round.md", reason)
+        self.assertIsNone(self.stop())  # 同一批編輯只提醒一次
+        self.edited("a.txt", text="three\n")
         self.assertIsNone(self.stop(stop_hook_active=True))
         self.assertIsNone(self.stop(background_tasks=[{"id": "x"}]))
+        self.assertIn("a.txt", self.stop())  # 再改過就再提醒；不擋的那幾次不算提醒過
 
     def start(self, agent="claude", session="s1"):
         done = hook(agent, {"hook_event_name": "SessionStart", "cwd": self.repo, "session_id": session, "source": "startup"})
         self.assertEqual(done.returncode, 0, done.stderr)
 
-    def test_files_changed_by_shell_after_start_are_listed_once(self):
+    def test_files_changed_by_others_never_block_alone_but_are_listed_along(self):
         self.write("before.txt", "dirty before start\n")
         self.start()
-        self.write("a.txt", "changed by shell\n")  # 沒經過檔案工具
+        self.write("a.txt", "changed by shell\n")  # 沒經過檔案工具：可能是別的 session
+        self.assertIsNone(self.stop())
+        self.edited("mine.txt")
         reason = self.stop()
+        self.assertIn("mine.txt", reason)
         self.assertIn("a.txt", reason)
         self.assertNotIn("before.txt", reason)  # 開工前就沒提交的不算本 session
         self.assertIn("shell", reason)
-        self.assertIsNone(self.stop())  # 同樣內容只提醒一次
         self.write("c.txt", "new\n")
-        self.assertIn("c.txt", self.stop())  # 內容變了再提醒
+        self.assertIsNone(self.stop())  # 別人又改了檔，不把本 session 拉起來
         self.assertEqual(git(self.repo, "status", "--porcelain", "--", ".git").strip(), "")
 
-    def test_roadmap_lines_added_after_start_are_questioned(self):
+    def test_roadmap_lines_added_after_start_never_block_alone_but_are_listed_along(self):
         self.write("ROADMAP.md", "# ROADMAP\n\n- 舊項目\n")
         commit_all(self.repo, "roadmap")
         self.start(agent="codex")
         self.write("ROADMAP.md", "# ROADMAP\n\n- 舊項目\n- 新發現的問題，下一輪再修\n")
         commit_all(self.repo, "記進 ROADMAP")  # 已 commit 的新增行也算
+        self.assertIsNone(self.stop(agent="codex"))
+        self.edited("a.txt", agent="codex")
         reason = self.stop(agent="codex")
         self.assertIn("新發現的問題，下一輪再修", reason)
         self.assertNotIn("舊項目", reason)
@@ -780,12 +787,14 @@ class CloseRound(unittest.TestCase):
         self.assertIn("docs 底下的現況", done.stdout)
         self.assertIn("Q1 · docs 底下的題", done.stdout)
         self.write("docs/ROADMAP.md", "# ROADMAP\n\n- 舊項目\n- docs 底下新加的待辦\n")
+        self.edited("a.txt", agent="codex", session="d")
         self.assertIn("docs 底下新加的待辦", self.stop(agent="codex", session="d"))
 
     def test_baseline_is_kept_from_the_first_start_of_the_session(self):
         self.start()
         self.write("a.txt", "changed\n")
         self.start()  # resume／clear 等再觸發 SessionStart：不重記基線
+        self.edited("mine.txt")
         self.assertIn("a.txt", self.stop())
 
     def test_no_baseline_means_only_the_edit_tool_reminder(self):
