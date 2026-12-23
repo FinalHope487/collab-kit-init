@@ -102,7 +102,7 @@ skills/collab-kit-init/
 
 ### Codex 端：`AGENTS.md` 有 32 KiB 上限
 
-Codex 從專案根目錄往下，把沿途每一層的 `AGENTS.md`（含 `AGENTS.override.md`）串接成一份指示，「combined size reaches the limit defined by `project_doc_max_bytes` (32 KiB by default)」就停止加入後面的檔。這個 kit 的規則檔約 9.8 KiB，所以：
+Codex 從專案根目錄往下，把沿途每一層的 `AGENTS.md`（含 `AGENTS.override.md`）串接成一份指示，「combined size reaches the limit defined by `project_doc_max_bytes` (32 KiB by default)」就停止加入後面的檔。這個 kit 的規則檔約 13.1 KiB，所以：
 
 - 專案子目錄自己的 `AGENTS.md` 不要太大，否則後面的內容（越靠近工作目錄越晚加入）會被截掉。
 - 專案專屬的規則寫進 `docs/project-rules.md`，不要都塞進 `AGENTS.md`。
