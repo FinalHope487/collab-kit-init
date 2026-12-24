@@ -63,6 +63,7 @@ hook 只是護欄，不是強制邊界：兩邊的文件都說明 hook 逾時或
 本腳本出錯一律以結束碼 1 加 stderr 說明收場（兩邊都視為非阻擋錯誤、會顯示出來），
 絕不使用結束碼 2：兩邊都把 2 當成「阻擋」，腳本缺檔或壞掉不能變成整個工作被擋死。
 """
+import contextlib
 import hashlib
 import json
 import os
@@ -71,6 +72,11 @@ import subprocess
 import sys
 import tempfile
 import time
+
+if os.name == "nt":
+    import msvcrt
+else:
+    import fcntl
 
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -831,13 +837,49 @@ def session_path(root, key):
     return os.path.join(git_dir_path(root, SESSION_STORE), key + ".jsonl")
 
 
+LOCK_TIMEOUT = 3  # 秒；要明顯小於 hook 的 timeout（10 秒）
+
+
+@contextlib.contextmanager
+def session_lock(path):
+    """跨行程鎖住一個清單檔的寫入。行程結束時系統自動放鎖；等超過 LOCK_TIMEOUT 丟 OSError。"""
+    with open(path + ".lock", "ab") as handle:
+        deadline = time.time() + LOCK_TIMEOUT
+        while True:
+            try:
+                if os.name == "nt":
+                    handle.seek(0)
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError as exc:
+                if time.time() >= deadline:
+                    raise OSError("清單忙碌超過 %d 秒（%s）" % (LOCK_TIMEOUT, exc))
+                time.sleep(0.01)
+        try:
+            yield
+        finally:
+            if os.name == "nt":
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+
+
 def session_log(root, key, **event):
-    """只附加、不改寫：同一 session 平行呼叫 --note 時不會互相蓋掉。"""
+    """只附加、不改寫，並上鎖：Windows 的附加模式不是原子操作，平行的 --note 會互相蓋掉。"""
     path = session_path(root, key)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     line = json.dumps(dict(event, at=time.strftime("%Y-%m-%d %H:%M")), ensure_ascii=False) + "\n"
-    with open(path, "ab") as handle:
+    with session_lock(path), open(path, "ab") as handle:
         handle.write(line.encode("utf-8"))
+
+
+def session_mark(root, key, op):
+    """hook 自己的狀態行：寫不進去就說明並繼續，不擋住清單的注入與提醒。"""
+    try:
+        session_log(root, key, op=op)
+    except OSError as exc:
+        sys.stderr.write("collab_hook: %s 沒有記下（%s）\n" % (op, exc))
 
 
 def session_items(path):
@@ -912,7 +954,7 @@ def user_prompt(data, root):
     if session_id is None:
         return 0
     key = session_key(session_id)
-    session_log(root, key, op="prompt")
+    session_mark(root, key, "prompt")
     items = session_items(session_path(root, key))[0]
     listed = "session 清單：\n" + item_lines(items) if items else "session 清單目前是空的。"
     emit("\n".join([listed, NOTE_PROMPT, NOTE_HELP.format(key=key)]))
@@ -926,11 +968,18 @@ def todo_reminder(root, session_id):
     todo = [i for i in items if i["kind"] == "todo"]
     if not todo or not due:
         return []
-    session_log(root, key, op="reminded")
+    session_mark(root, key, "reminded")
     return [REMINDER_TODO.format(items=item_lines(todo)) + NOTE_HELP.format(key=key)]
 
 
 def note(argv):
+    try:
+        return note_command(argv)
+    except OSError as exc:
+        return fail("這次沒有記下：%s。重跑同一行指令" % exc)
+
+
+def note_command(argv):
     usage = '用法：--note <清單代碼> add rule|todo|wait "內容" ｜ done <編號> "原因" [確認碼] ｜ list'
     if len(argv) < 2 or not re.match(r"[0-9a-f]{8}$", argv[0]):
         return fail(usage)

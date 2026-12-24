@@ -10,6 +10,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 import tempfile
 import unittest
 import warnings
@@ -977,6 +978,52 @@ class SessionList(unittest.TestCase):
         self.assertEqual(codes, [0] * 8)
         out = self.send("SessionStart", source="compact")
         self.assertTrue(all("第%d件" % i in out for i in range(8)), out)
+
+    def test_simultaneous_appends_never_lose_a_line(self):
+        # 各行程啟動完才一起開寫：Windows 的 "ab" 附加不是原子操作，沒上鎖時這裡一定掉行
+        writer = (
+            "import sys, time\n"
+            "sys.path.insert(0, sys.argv[1]); import collab_hook as h\n"
+            "h.git_dir_path = lambda root, store: sys.argv[2]\n"
+            "while time.time() < float(sys.argv[3]): pass\n"
+            "for n in range(200): h.session_log('.', 'aaaaaaaa', op='add', id=sys.argv[4] + '-%d' % n, kind='todo', text='x')\n"
+        )
+        store, start = os.path.join(self.repo, "store"), str(time.time() + 3)
+        procs = [subprocess.Popen([sys.executable, "-B", "-c", writer, os.path.dirname(CORE), store, start, str(i)])
+                 for i in range(8)]
+        self.assertEqual([p.wait(120) for p in procs], [0] * 8)
+        with open(os.path.join(store, "aaaaaaaa.jsonl"), "rb") as handle:
+            self.assertEqual(len({json.loads(line)["id"] for line in handle}), 1600)
+
+    def test_a_held_lock_fails_the_note_loudly_and_does_not_hang_hooks(self):
+        key = self.key()
+        self.add(key, "todo", "先記好的")
+        path = os.path.join(self.repo, ".git", "collab-session", key + ".jsonl")
+        with open(path, "rb") as handle:
+            before = handle.read()
+        holder = subprocess.Popen(
+            [sys.executable, "-B", "-c",
+             "import sys; sys.path.insert(0, sys.argv[1]); import collab_hook as h\n"
+             "with h.session_lock(sys.argv[2]):\n    print('held', flush=True); sys.stdin.read()\n",
+             os.path.dirname(CORE), path],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        try:
+            self.assertEqual(holder.stdout.readline().strip(), b"held")
+            started = time.time()
+            refused = self.note(key, "add", "todo", "記不進去的")
+            self.assertEqual(refused.returncode, 1)
+            self.assertIn("沒有記下", refused.stderr)
+            for event in ("UserPromptSubmit", "Stop"):
+                done = hook("claude", {"hook_event_name": event, "cwd": self.repo, "session_id": "s1", "prompt": "x"})
+                self.assertEqual(done.returncode, 0, done.stderr)
+                self.assertIn("先記好的", done.stdout, event)
+                self.assertIn("清單忙碌", done.stderr, event)
+            self.assertLess(time.time() - started, 25)
+            with open(path, "rb") as handle:
+                self.assertEqual(handle.read(), before)
+        finally:
+            holder.communicate(b"", timeout=30)
+        self.add(key, "todo", "放鎖後記得進去")
 
     def test_bad_input_is_refused_and_broken_line_does_not_hide_the_rest(self):
         key = self.key()
