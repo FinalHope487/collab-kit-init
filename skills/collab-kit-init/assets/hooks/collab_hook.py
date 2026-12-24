@@ -6,7 +6,7 @@
 健康檢查（人或 agent 手動跑，不讀 stdin）：
     collab_hook.py --health [--project DIR]
     collab_hook.py --skip-update <commit> [--project DIR]
-    collab_hook.py --note <清單代碼> add rule|todo|wait "內容" | done <編號> ["原因"] | list
+    collab_hook.py --note <清單代碼> add rule|todo|wait "內容" | done <編號> "原因" [確認碼] | list
     印出兩個 agent 各自最後一次實際觸發 hook 的時間與事件；從沒觸發過印「未觸發」。
     每次 hook 執行都會把時間寫進 git 目錄的 `collab-heartbeat/<agent>`（寫不進去不影響護欄）
 
@@ -20,7 +20,7 @@
                   STATE.md 超過 6 KiB，或〈目標〉〈下一步〉缺少、重複、空白時，注入內容後附上警告
                 - 開工基線：HEAD 與當下未提交的檔記進 git 目錄（`collab-baseline`），同一 session 只記第一次，給 Stop 比對
                 - session 清單（git 目錄的 `collab-session/<代碼>.jsonl`，由 agent 用 --note 記）：本 session 還有效的項目，
-                  含上下文壓縮（compact）之後；非 compact 時另列別的 session 沒做完的待做與等候，要 agent 問 user 怎麼處理
+                  劃掉分兩步：第一次只問問題並給確認碼，帶著確認碼再執行才劃掉。含上下文壓縮（compact）之後；非 compact 時另列別的 session 沒做完的待做與等候，要 agent 問 user 怎麼處理
   UserPromptSubmit  每則 user 訊息帶出 session 清單，並要 agent 先把這則訊息裡要記的記下（要求／待做／等候）
   PostToolUse   檔案工具（Claude 的 Edit／Write／MultiEdit／NotebookEdit、Codex 的 apply_patch）改過的路徑
                 記進 git 目錄（`git rev-parse --git-path collab-close-round`），不寫工作樹。
@@ -797,17 +797,28 @@ KINDS = {"rule": "要求", "todo": "待做", "wait": "等候"}
 NOTE_MAX = 300  # 每項字數上限：清單每則訊息都會帶出
 NOTE_HELP = (
     "在專案根目錄執行 python3 tools/hooks/collab_hook.py --note {key} add rule|todo|wait '內容'；"
-    "劃掉用 --note {key} done <編號> '原因'。用單引號：雙引號裡的 $ 與反引號會被 shell 展開。"
+    "劃掉用 --note {key} done <編號> '原因'，會先要你再想一次。用單引號：雙引號裡的 $ 與反引號會被 shell 展開。"
 )
 NOTE_PROMPT = (
     "先看這則訊息有沒有要記的，有就先記再動手：rule＝這個 session 都要守的做法、分工、限制、更正、否決；"
     "todo＝做不完、被岔開、附帶交代或你答應之後做的事；wait＝在等誰、等到後做什麼。"
     "沒提到舊事項不等於取消；跟舊要求衝突時照新的，並劃掉舊的。"
 )
+NOTE_CONFIRM = (
+    "還沒劃掉。[{id}] {label}（{at} 記）：{text}\n你的理由：{why}\n先想清楚：{question}\n"
+    "答案站得住才執行 --note {key} done {id} '原因' {code}；有一點不確定就留著。"
+)
+NOTE_QUESTIONS = {
+    "rule": "user 哪一句話取消或取代了它？找不到原話就不是過時：很久沒提到、眼前這件事用不到、自己覺得不需要，都不算。"
+            "只有一部分過時，就先記下還有效的部分再劃掉。劃掉後在回報告訴 user。",
+    "todo": "做完的，結果真的驗過、user 用得到了嗎？沒做完的，是 user 說不做，還是你想略過？"
+            "只做了一部分、改成在等人、換了做法，就先記新的項目再劃掉。沒做完就劃掉的，在回報告訴 user。",
+    "wait": "等的事真的發生了嗎，有沒有查過現況？等到之後該接著做的事，做了或記成 todo 了嗎？",
+}
 NOTE_COMPACT = "上下文剛壓縮過。對照摘要裡 user 說過的話與沒做完的事，清單漏掉的現在補記，再接著做。"
 REMINDER_TODO = (
     "session 清單還有沒做完的事：\n{items}\n現在做得了的接著做完再結束。要等 user、別的 session 或背景工作的，"
-    "劃掉後改記成 wait；user 取消的直接劃掉。留下的在回報逐項列給 user。"
+    "先記成 wait 再劃掉；user 取消的直接劃掉。留下的在回報逐項列給 user。"
 )
 
 
@@ -839,10 +850,12 @@ def session_items(path):
                 event = json.loads(line)
                 op, last = event["op"], event["at"]
                 if op == "add":
-                    items[event["id"]] = {"id": event["id"], "kind": event["kind"], "text": event["text"]}
+                    items[event["id"]] = {k: event[k] for k in ("id", "kind", "text", "at")}
                     due = due or event["kind"] == "todo"
                 elif op == "done":
                     items.pop(event["id"], None)
+                elif op == "ask" and event["id"] in items:
+                    items[event["id"]]["code"] = event["code"]
                 elif op == "prompt":
                     due = True
                 elif op == "reminded":
@@ -917,7 +930,7 @@ def todo_reminder(root, session_id):
 
 
 def note(argv):
-    usage = '用法：--note <清單代碼> add rule|todo|wait "內容" ｜ done <編號> ["原因"] ｜ list'
+    usage = '用法：--note <清單代碼> add rule|todo|wait "內容" ｜ done <編號> "原因" [確認碼] ｜ list'
     if len(argv) < 2 or not re.match(r"[0-9a-f]{8}$", argv[0]):
         return fail(usage)
     root = project_root(os.getcwd())
@@ -929,11 +942,17 @@ def note(argv):
         if len(text) > NOTE_MAX:
             return fail("內容 %d 字，上限 %d；拆成幾項，或把細節寫進檔案再記路徑" % (len(text), NOTE_MAX))
         session_log(root, key, op="add", id=os.urandom(3).hex(), kind=rest[0], text=text)
-    elif op == "done" and len(rest) in (1, 2):
-        owner = next((p for p in session_files(root) if any(i["id"] == rest[0] for i in session_items(p)[0])), None)
-        if owner is None:
+    elif op == "done" and len(rest) in (2, 3) and rest[1].strip():
+        found = [(p, i) for p in session_files(root) for i in session_items(p)[0] if i["id"] == rest[0]]
+        if not found:
             return fail("編號 %s 不在清單上" % rest[0])
-        session_log(root, os.path.basename(owner)[:-6], op="done", id=rest[0], why="".join(rest[1:]))
+        owner, item = os.path.basename(found[0][0])[:-6], found[0][1]
+        if rest[2:] != [item.get("code")]:
+            code = os.urandom(2).hex()
+            session_log(root, owner, op="ask", id=item["id"], code=code, why=rest[1])
+            return fail(NOTE_CONFIRM.format(key=key, label=KINDS[item["kind"]], why=rest[1], code=code,
+                                            question=NOTE_QUESTIONS[item["kind"]], **{k: item[k] for k in ("id", "at", "text")}))
+        session_log(root, owner, op="done", id=item["id"], why=rest[1])
     elif op != "list" or rest:
         return fail(usage)
     emit((item_lines(session_items(session_path(root, key))[0]) or "清單是空的") + "\n")

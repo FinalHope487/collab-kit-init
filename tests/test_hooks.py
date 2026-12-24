@@ -888,6 +888,12 @@ class SessionList(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         return re.search(r"\[([0-9a-f]{6})\] \S+：" + re.escape(text), done.stdout).group(1)
 
+    def drop(self, key, ident, why="user 說不用了"):
+        asked = self.note(key, "done", ident, why)
+        self.assertEqual(asked.returncode, 1)
+        code = re.search(r"'原因' ([0-9a-f]{4})", asked.stderr).group(1)
+        return self.note(key, "done", ident, why, code)
+
     def stop(self, session="s1", **extra):
         reply = json.loads(self.send("Stop", session, **extra))
         return reply.get("reason") if reply.get("decision") == "block" else None
@@ -912,11 +918,26 @@ class SessionList(unittest.TestCase):
     def test_done_removes_item(self):
         key = self.key()
         ident = self.add(key, "rule", "先不要刪檔")
-        self.assertEqual(self.note(key, "done", ident, "user 改口").returncode, 0)
+        self.assertEqual(self.drop(key, ident).returncode, 0)
         self.assertNotIn("先不要刪檔", self.send("SessionStart", source="compact"))
-        again = self.note(key, "done", ident)
+        again = self.note(key, "done", ident, "再一次")
         self.assertEqual(again.returncode, 1)
         self.assertIn("不在清單上", again.stderr)
+
+    def test_removal_needs_a_second_thought_with_the_code_from_the_first_reply(self):
+        key = self.key()
+        for kind, question in (("rule", "哪一句話"), ("todo", "驗過"), ("wait", "查過現況")):
+            ident = self.add(key, kind, "項目" + kind)
+            self.assertEqual(self.note(key, "done", ident).returncode, 1)  # 一定要寫原因
+            for _ in range(2):  # 同一行重打不算想過
+                asked = self.note(key, "done", ident, "過時了")
+                self.assertEqual(asked.returncode, 1)
+                self.assertIn("項目" + kind, asked.stderr)
+                self.assertIn(question, asked.stderr)
+            self.assertEqual(self.note(key, "done", ident, "過時了", "zzzz").returncode, 1)
+            self.assertIn("項目" + kind, self.send("SessionStart", source="compact"))
+            self.assertEqual(self.drop(key, ident).returncode, 0)
+            self.assertNotIn("項目" + kind, self.send("SessionStart", source="compact"))
 
     def test_stop_blocks_once_per_user_message_only_for_todo(self):
         key = self.key()
@@ -932,7 +953,7 @@ class SessionList(unittest.TestCase):
         self.assertIsNone(self.stop())
         self.send("UserPromptSubmit", prompt="換個話題")  # user 沒提到舊的事，也要再端出來
         self.assertIn("整理 C 槽", self.stop())
-        self.note(key, "done", ident)
+        self.drop(key, ident)
         self.send("UserPromptSubmit", prompt="再來")
         self.assertIsNone(self.stop())
 
@@ -946,7 +967,7 @@ class SessionList(unittest.TestCase):
         self.assertNotIn("只在舊 session 有效", out)
         self.assertNotIn("上次沒做完", self.send("SessionStart", "new", source="compact"))
         self.assertIsNone(self.stop("new"))  # 別的 session 的待做不擋這個 session
-        self.assertEqual(self.note(self.key("new"), "done", left, "user 不做").returncode, 0)
+        self.assertEqual(self.drop(self.key("new"), left).returncode, 0)
         self.assertEqual(self.send("SessionStart", "third", source="startup"), "")
 
     def test_parallel_notes_are_all_kept(self):
