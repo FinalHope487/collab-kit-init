@@ -14,9 +14,9 @@
   --remove   只移除我們的項目、不加新的（停用 hook 用）；檔案不存在時什麼都不建，回 unchanged
 
 stdout 一行：created、updated<TAB>備份檔路徑、unchanged。
-只動 SessionStart、PreToolUse、PostToolUse、Stop 四個事件裡「命令含 tools/hooks/collab_hook.py」的項目：
+只動 SessionStart、UserPromptSubmit、PreToolUse、PostToolUse、Stop 五個事件裡「命令含 tools/hooks/collab_hook.py」的項目：
 先移除舊的、再加新的，其他事件、其他項目原封不動；移除後變成空陣列的事件就刪掉那個鍵；重跑結果相同。
-兩邊四個都裝。SessionStart 要求先問完 QUESTIONS.md 的未答題並記開工基線；只有 Codex 另注入 STATE.md
+兩邊五個都裝。UserPromptSubmit 每則 user 訊息帶出 session 清單。SessionStart 要求先問完 QUESTIONS.md 的未答題並記開工基線；只有 Codex 另注入 STATE.md
 （Claude 已經由 CLAUDE.md 的 @STATE.md 載入，再注入是重複，由 collab_hook.py 依 --agent 判斷）。
 PostToolUse 與 Stop 是收尾提醒：記下檔案工具改過的檔，結束回合時還沒 commit 就擋一次；
 PostToolUse 另記 shell 指令「先失敗後成功」的候選，Stop 另要 agent 結束前問完本 session 還沒列給 user 的未答題。
@@ -44,7 +44,7 @@ def command(agent, allow_push_main):
     return "sh -c '%s; %s; exec python3 \"$f\" --agent %s%s'" % (base, _SCRIPT_CHECK, agent, extra)
 
 
-OUR_EVENTS = ("SessionStart", "PreToolUse", "PostToolUse", "Stop")
+OUR_EVENTS = ("SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop")
 
 # 瀏覽器類 MCP 工具（名稱含 browser、playwright、devtools、cua_repl）：collab_hook.py 用同一組字樣擋 file:// 開頁
 BROWSER_TOOLS = "mcp__.*(?:browser|playwright|devtools|cua_repl).*"
@@ -56,12 +56,14 @@ def desired(agent, allow_push_main):
     post = {"type": "command", "command": cmd, "timeout": 10}
     stop = {"type": "command", "command": cmd, "timeout": 30, "statusMessage": "檢查是否還有沒 commit 的改動"}
     start_matcher = "startup|resume|clear|compact"
+    prompt = {"type": "command", "command": cmd, "timeout": 10}
     if agent == "codex":
         start = {"type": "command", "command": cmd, "timeout": 10, "statusMessage": "載入 STATE.md 與待答問題"}
         # Codex 預設只讓每個 hook 的 additionalContext 佔約 2500 token，STATE.md 可能被截成預覽。
         start["additionalContextLimit"] = 6000
         return {
             "SessionStart": [{"matcher": start_matcher, "hooks": [start]}],
+            "UserPromptSubmit": [{"hooks": [prompt]}],
             "PreToolUse": [{"matcher": "^(?:Bash|PowerShell|apply_patch|" + BROWSER_TOOLS + ")$", "hooks": [pre]}],
             "PostToolUse": [{"matcher": "^(?:apply_patch|Bash|PowerShell)$", "hooks": [post]}],
             "Stop": [{"hooks": [stop]}],
@@ -69,6 +71,7 @@ def desired(agent, allow_push_main):
     start = {"type": "command", "command": cmd, "timeout": 10, "statusMessage": "載入待答問題"}
     return {
         "SessionStart": [{"matcher": start_matcher, "hooks": [start]}],
+        "UserPromptSubmit": [{"hooks": [prompt]}],
         "PreToolUse": [{"matcher": "^(?:Bash|PowerShell|Edit|Write|MultiEdit|Read|" + BROWSER_TOOLS + ")$", "hooks": [pre]}],
         "PostToolUse": [{"matcher": "^(?:Edit|Write|MultiEdit|NotebookEdit|Bash|PowerShell)$", "hooks": [post]}],
         "Stop": [{"hooks": [stop]}],
@@ -78,14 +81,15 @@ def desired(agent, allow_push_main):
 # 給安裝報告用的一句話說明；鍵是事件名稱。desired() 新增事件時一併補上（測試會檢查）
 PURPOSE = {
     "SessionStart": "開工時 QUESTIONS.md 有未答題就要求先用問答工具全部問完；記下開工基線給 Stop 比對；"
-    "只有 Codex 另把 STATE.md 注入上下文（超過上限或〈目標〉〈下一步〉有問題時附警告）",
+    "只有 Codex 另把 STATE.md 注入上下文（超過上限或〈目標〉〈下一步〉有問題時附警告）；帶出 session 清單（上下文壓縮後也帶），以及別的 session 沒做完的事",
+    "UserPromptSubmit": "每則 user 訊息帶出 session 清單（要求、待做、等候），要 agent 先記下新的再動手（存在 .git 內）",
     "PreToolUse": "push main / master／預設分支、force push、碰 .env 與金鑰檔要 user 同意（Claude 用權限提示）；"
     "擋用 file:// 開本機頁面；改 AGENTS.md、docs/procedures/、docs/spec.md、DESIGN.md 第 1 次擋下，第 2 次起交給 user；"
     "跑全套測試、Windows 上含反斜線的 sed -i 第 1 次擋下提醒",
     "PostToolUse": "記下檔案工具改過的檔；shell 指令先失敗後成功時記一筆成功方法候選（都存在 .git 內，不進工作樹）",
     "Stop": "結束回合時還有沒 commit 的改動就擋一次，提醒照 docs/procedures/close-round.md 收尾；"
     "另列開工後 shell 改的檔與 ROADMAP 新增的行（同樣內容只提醒一次）；QUESTIONS.md 有本 session 還沒列給 user 的未答題時，"
-    "擋一次要 agent 結束前用問答工具問完（每題同一 session 只提醒一次）",
+    "擋一次要 agent 結束前用問答工具問完（每題同一 session 只提醒一次）；session 清單還有待做時，每則 user 訊息之後最多擋一次",
 }
 
 

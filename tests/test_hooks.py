@@ -3,8 +3,10 @@
 用法: python3 tests/test_hooks.py
 Codex 無法在這裡真正執行，所以 Codex 端用「官方文件規定的 stdin 格式」模擬輸入；Claude 端同樣以文件格式模擬。
 """
+import concurrent.futures
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -861,6 +863,117 @@ class CloseRound(unittest.TestCase):
             self.assertNotIn("block", done.stdout, event)
 
 
+class SessionList(unittest.TestCase):
+    """session 清單：user 的要求、待做、等候在壓縮後與每則訊息帶回來，還有待做時結束前擋一次。"""
+
+    def setUp(self):
+        self.repo = new_repo()
+        self.addCleanup(shutil.rmtree, self.repo, True)
+
+    def send(self, event, session="s1", agent="claude", **extra):
+        payload = {"hook_event_name": event, "cwd": self.repo, "session_id": session}
+        payload.update(extra)
+        done = hook(agent, payload)
+        self.assertEqual((done.returncode, done.stderr), (0, ""))
+        return done.stdout
+
+    def key(self, session="s1"):
+        return re.search(r"--note ([0-9a-f]{8}) add", self.send("UserPromptSubmit", session, prompt="x")).group(1)
+
+    def note(self, key, *args):
+        return run(["python3", CORE, "--note", key] + list(args), cwd=self.repo)
+
+    def add(self, key, kind, text):
+        done = self.note(key, "add", kind, text)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return re.search(r"\[([0-9a-f]{6})\] \S+：" + re.escape(text), done.stdout).group(1)
+
+    def stop(self, session="s1", **extra):
+        reply = json.loads(self.send("Stop", session, **extra))
+        return reply.get("reason") if reply.get("decision") == "block" else None
+
+    def test_everything_survives_repeated_compaction_for_both_agents(self):
+        key = self.key()
+        self.add(key, "rule", "讓 sonnet 做它能做的事")
+        self.add(key, "todo", "推送後核對遠端，留意 `$HOME` 與 \"引號\"")
+        self.add(key, "wait", "等 user 推送")
+        for agent in ("claude", "codex"):
+            for _ in range(3):
+                out = self.send("SessionStart", agent=agent, source="compact")
+                for text in ("要求：讓 sonnet 做它能做的事", "待做：推送後核對遠端", "等候：等 user 推送", "剛壓縮過"):
+                    self.assertIn(text, out, agent)
+            self.assertIn("讓 sonnet 做它能做的事", self.send("UserPromptSubmit", agent=agent, prompt="別的事"))
+
+    def test_compaction_asks_to_backfill_even_when_list_is_empty(self):
+        out = self.send("SessionStart", source="compact")
+        self.assertIn("補記", out)
+        self.assertIn("--note", out)
+
+    def test_done_removes_item(self):
+        key = self.key()
+        ident = self.add(key, "rule", "先不要刪檔")
+        self.assertEqual(self.note(key, "done", ident, "user 改口").returncode, 0)
+        self.assertNotIn("先不要刪檔", self.send("SessionStart", source="compact"))
+        again = self.note(key, "done", ident)
+        self.assertEqual(again.returncode, 1)
+        self.assertIn("不在清單上", again.stderr)
+
+    def test_stop_blocks_once_per_user_message_only_for_todo(self):
+        key = self.key()
+        self.add(key, "rule", "用繁體中文")
+        self.add(key, "wait", "等 user 回答")
+        self.assertIsNone(self.stop())
+        ident = self.add(key, "todo", "整理 C 槽")
+        self.assertIsNone(self.stop(stop_hook_active=True))
+        self.assertIsNone(self.stop(background_tasks=[{"id": "x"}]))
+        reason = self.stop()
+        self.assertIn("整理 C 槽", reason)
+        self.assertNotIn("用繁體中文", reason)
+        self.assertIsNone(self.stop())
+        self.send("UserPromptSubmit", prompt="換個話題")  # user 沒提到舊的事，也要再端出來
+        self.assertIn("整理 C 槽", self.stop())
+        self.note(key, "done", ident)
+        self.send("UserPromptSubmit", prompt="再來")
+        self.assertIsNone(self.stop())
+
+    def test_new_session_sees_leftover_work_but_not_old_requirements(self):
+        key = self.key("old")
+        self.add(key, "rule", "只在舊 session 有效")
+        left = self.add(key, "todo", "上次沒做完")
+        out = self.send("SessionStart", "new", source="startup")
+        self.assertIn("上次沒做完", out)
+        self.assertIn("問答工具", out)
+        self.assertNotIn("只在舊 session 有效", out)
+        self.assertNotIn("上次沒做完", self.send("SessionStart", "new", source="compact"))
+        self.assertIsNone(self.stop("new"))  # 別的 session 的待做不擋這個 session
+        self.assertEqual(self.note(self.key("new"), "done", left, "user 不做").returncode, 0)
+        self.assertEqual(self.send("SessionStart", "third", source="startup"), "")
+
+    def test_parallel_notes_are_all_kept(self):
+        key = self.key()
+        with concurrent.futures.ThreadPoolExecutor(8) as pool:
+            codes = list(pool.map(lambda i: self.note(key, "add", "todo", "第%d件" % i).returncode, range(8)))
+        self.assertEqual(codes, [0] * 8)
+        out = self.send("SessionStart", source="compact")
+        self.assertTrue(all("第%d件" % i in out for i in range(8)), out)
+
+    def test_bad_input_is_refused_and_broken_line_does_not_hide_the_rest(self):
+        key = self.key()
+        self.assertEqual(self.note(key, "add", "memo", "x").returncode, 1)
+        self.assertEqual(self.note(key, "add", "todo", "  ").returncode, 1)
+        self.assertEqual(self.note(key, "add", "todo", "長" * 301).returncode, 1)
+        self.assertEqual(self.note("../../etc", "list").returncode, 1)
+        self.add(key, "rule", "還在")
+        path = os.path.join(self.repo, ".git", "collab-session", key + ".jsonl")
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.write("{壞掉\n")
+        done = hook("claude", {"hook_event_name": "SessionStart", "cwd": self.repo, "session_id": "s1", "source": "compact"})
+        self.assertEqual(done.returncode, 0)
+        self.assertIn("還在", done.stdout)
+        self.assertIn("壞掉", done.stderr)
+        self.assertEqual(git(self.repo, "status", "--porcelain"), "")  # 不進工作樹
+
+
 class Merge(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix="collab-merge-")
@@ -994,9 +1107,9 @@ class Merge(unittest.TestCase):
         cj, xj = json.load(open(c)), json.load(open(x))
         self.assertNotIn("additionalContextLimit", json.dumps(cj))
         self.assertEqual(xj["hooks"]["SessionStart"][0]["hooks"][0]["additionalContextLimit"], 6000)
-        # 兩邊四個都裝（Claude 的 SessionStart 只問待答題、記基線，STATE.md 由 collab_hook.py 依 --agent 只注入給 Codex）
-        self.assertEqual(sorted(cj["hooks"]), ["PostToolUse", "PreToolUse", "SessionStart", "Stop"])
-        self.assertEqual(sorted(xj["hooks"]), ["PostToolUse", "PreToolUse", "SessionStart", "Stop"])
+        # 兩邊五個都裝（Claude 的 SessionStart 只問待答題、記基線，STATE.md 由 collab_hook.py 依 --agent 只注入給 Codex）
+        self.assertEqual(sorted(cj["hooks"]), ["PostToolUse", "PreToolUse", "SessionStart", "Stop", "UserPromptSubmit"])
+        self.assertEqual(sorted(xj["hooks"]), ["PostToolUse", "PreToolUse", "SessionStart", "Stop", "UserPromptSubmit"])
         self.assertEqual(cj["hooks"]["SessionStart"][0]["matcher"], xj["hooks"]["SessionStart"][0]["matcher"])
         self.assertEqual(xj["hooks"]["PostToolUse"][0]["matcher"], "^(?:apply_patch|Bash|PowerShell)$")
         self.assertIn("NotebookEdit", cj["hooks"]["PostToolUse"][0]["matcher"])
@@ -1013,7 +1126,7 @@ class Merge(unittest.TestCase):
         user_note = {"hooks": [{"type": "command", "command": "python3 tools/hooks/collab_hook.py --mine"}]}
         user_stop = {"hooks": [{"type": "command", "command": "echo mine"}]}
         original = {"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": ours}]}],
-                              "Notification": [user_note], "Stop": [user_stop], "UserPromptSubmit": []}}
+                              "Notification": [user_note], "Stop": [user_stop], "SubagentStop": []}}
         json.dump(original, open(t, "w"))
         self.merge(t, "claude", "apply")
         data = json.load(open(t))["hooks"]
@@ -1023,7 +1136,7 @@ class Merge(unittest.TestCase):
         self.assertEqual(data["Notification"], [user_note])  # 不是我們的事件，命令含相同字串也不動
         self.assertEqual(data["Stop"][0], user_stop)  # 使用者自己的 Stop 保留，我們的接在後面
         self.assertEqual(len(data["Stop"]), 2)
-        self.assertEqual(data["UserPromptSubmit"], [])  # 使用者原有的空陣列不動
+        self.assertEqual(data["SubagentStop"], [])  # 使用者原有的空陣列不動
 
     def test_invalid_json_and_bad_structure_exit_3_without_writing(self):
         t = os.path.join(self.dir, "bad.json")
