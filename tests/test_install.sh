@@ -35,7 +35,7 @@ P="$WORK/fresh"; mkdir -p "$P"; git -C "$P" init -q
 bash "$INSTALL" --layout root --project "$P" > "$WORK/fresh.out" 2>&1; RC=$?
 check "腳本結束碼 0" "[ $RC -eq 0 ]"
 check "預設安裝 hook：tools/hooks、兩份設定檔、pre-commit 都在" "[ -f \"\$P/tools/hooks/collab_hook.py\" ] && [ -f \"\$P/.claude/settings.json\" ] && [ -f \"\$P/.codex/hooks.json\" ] && [ -f \"\$P/.git/hooks/pre-commit\" ]"
-check "報告有〈安裝的 hook〉並逐項列出事件與設定檔" "grep -q '== 安裝的 hook' \"\$WORK/fresh.out\" && grep -q '.claude/settings.json（claude）' \"\$WORK/fresh.out\" && grep -q '.codex/hooks.json（codex）' \"\$WORK/fresh.out\" && grep -qF -- '- PreToolUse（matcher: ^(?:Bash|PowerShell|Edit|Write|MultiEdit|Read|mcp__.*(?:browser|playwright|devtools|cua_repl).*)\$）：' \"\$WORK/fresh.out\" && grep -q -- '- Stop：' \"\$WORK/fresh.out\""
+check "報告有〈安裝的 hook〉並逐項列出事件與設定檔" "grep -q '== 安裝的 hook' \"\$WORK/fresh.out\" && grep -q '.claude/settings.json（claude）' \"\$WORK/fresh.out\" && grep -q '.codex/hooks.json（codex）' \"\$WORK/fresh.out\" && grep -qF -- '- PreToolUse（matcher: ^(?:Bash|PowerShell|Agent|Task|Workflow|Edit|Write|MultiEdit|Read|mcp__.*(?:browser|playwright|devtools|cua_repl).*)\$）：' \"\$WORK/fresh.out\" && grep -q -- '- Stop：' \"\$WORK/fresh.out\""
 P2="$WORK/fresh-nohooks"; mkdir -p "$P2"; git -C "$P2" init -q
 bash "$INSTALL" --layout root --project "$P2" --no-hooks --no-quota-notice > "$WORK/nohooks.out" 2>&1; RC=$?
 check "--no-hooks：結束碼 0，報告寫『未安裝 hook』" "[ $RC -eq 0 ] && grep -q '未安裝 hook' \"\$WORK/nohooks.out\""
@@ -442,19 +442,20 @@ while IFS= read -r f; do
     # hook 要同時支援 Codex，這幾個檔必然出現 .codex／--agent codex；其餘仍禁止 codex。
     # README.md 與 SKILL.md 只允許在選用 hook 的章節提 Codex，由 tests/test_hooks.py 逐章節檢查。
     skills/collab-kit-init/assets/hooks/*|skills/collab-kit-init/scripts/merge_hooks.py|skills/collab-kit-init/scripts/install.sh|skills/collab-kit-init/SKILL.md|README.md)
-      pat='chatgpt|sonnet' ;;
-    # 模型選型表要列出各家型號名稱，只有這一檔可以出現 sonnet。
-    skills/collab-kit-init/assets/procedures/model-selection.md)
+      # 開代理的把關規則要寫明模型級別，所以這幾檔可以出現 sonnet。
+      pat='chatgpt' ;;
+    # 規則檔、冷審查與模型選型表寫明用哪一級模型，可以出現 sonnet；仍禁止 codex。
+    skills/collab-kit-init/assets/procedures/model-selection.md|skills/collab-kit-init/assets/agents-rules.md|skills/collab-kit-init/assets/cold-review.md)
       pat='chatgpt|codex' ;;
     *) pat='chatgpt|codex|sonnet' ;;
   esac
   if grep -qiE "$pat" "$KIT/$f" 2>/dev/null; then ext="$ext$f "; fi
 done <<< "$REPO_FILES"
-check "整個 repo 不提 chatgpt／sonnet；codex 只允許出現在 hook 相關檔（命中請見括號）（命中:${ext:- 無}）" "[ -z \"\$ext\" ]"
+check "整個 repo 不提 chatgpt；sonnet 只允許出現在模型分工與 hook 相關檔；codex 只允許出現在 hook 相關檔（命中請見括號）（命中:${ext:- 無}）" "[ -z \"\$ext\" ]"
 priv="$(grep -il 'HANDOFF' "$KIT/README.md" 2>/dev/null)"
 check "README 不提已刪的 HANDOFF" "[ -z \"\$priv\" ]"
-plat="$(grep -rilE --exclude-dir=quota-notice 'AskUserQuestion|subagent' "$ASSETS" "$KIT/skills/collab-kit-init/SKILL.md" 2>/dev/null | tr '\n' ' ')"
-check "assets 與 SKILL.md 不含單一平台專有詞（命中:${plat:- 無}）" "[ -z \"\$plat\" ]"
+plat="$(grep -rilE --exclude-dir=quota-notice --exclude=collab_hook.py 'AskUserQuestion|subagent' "$ASSETS" "$KIT/skills/collab-kit-init/SKILL.md" 2>/dev/null | tr '\n' ' ')"
+check "assets（hook 主程式除外，它要認得各平台的工具名稱）與 SKILL.md 不含單一平台專有詞（命中:${plat:- 無}）" "[ -z \"\$plat\" ]"
 check "規則檔第一行就是先讀 STATE.md" "[ \"\$(head -n 1 \"\$RULES_SRC\")\" = '開工第一件事：先讀 \`STATE.md\`。' ]"
 # 文字契約：規則與程序裡會改變 agent 行為的條文。一列一條：has（要出現）／lacks（不得出現）、檔案代號、
 # grep -E 模式、說明。檔案代號：RULES＝規則全文、SKILL、README、ASSETS（整個資產目錄，遞迴），其餘是 assets/ 底下的路徑。
@@ -510,7 +511,7 @@ contract has   procedures/close-round.md  '能看提交歷史.*先提交已驗�
 contract has   procedures/close-round.md  '不 commit 就不提交.*不 push 或推送受阻.*仍提交'  "不 commit 與不 push 分開處理"
 contract has   procedures/close-round.md  '再依〈commit〉及本程序開頭的條件決定是否 commit'  "冷審查修復後仍遵循 commit 例外條件"
 contract has   procedures/close-round.md  '涵蓋本輪已提交及尚未提交的全部程式碼改動'  "冷審查涵蓋已提交及尚未提交的全部改動"
-contract has   procedures/close-round.md  '沒有就先問 user。force push 屬〈必須先問 user〉，未經同意不執行'  "push main 先問、force push 未經同意不執行"
+contract has   procedures/close-round.md  'user 這一輪有沒有叫你推到該分支；都沒有才問 user。.*force push 屬〈必須先問 user〉，未經同意不執行'  "push main 先問、force push 未經同意不執行"
 contract has   procedures/close-round.md  '不得自行設 remote'                 "不得自行設 remote"
 contract has   procedures/close-round.md  '不自行新增、替換或猜測推送目的地'  "不猜測推送目的地"
 contract has   procedures/close-round.md  '必要驗證已通過，證據對應最終提交的原始碼狀態'  "push 前驗證最終原始碼"

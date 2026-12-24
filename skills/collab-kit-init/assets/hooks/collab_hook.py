@@ -40,6 +40,8 @@
                   · 跑全套測試（docs/testing.md 的 `<!-- collab:full-suite: 指令 -->` 清單，加上不帶範圍的
                     pytest、npm test 等通用指令）：同一 session 同一指令第 1 次擋下要 agent 確認需要全套，再執行一次放行
                   · Windows 上含反斜線的 sed -i／perl -i：同一 session 同一指令第 1 次擋下，建議改用腳本檔或編輯工具
+                - 開代理（只有 Claude）：Haiku 放行；Sonnet 一次一個放行；沒填 model 擋下要求明填；Opus 等其他模型、
+                  fork、Workflow、同時多個 Sonnet 擋下，user 同意後用 --note <清單代碼> allow 登記才放行
                 - 檔案工具（Claude 的 Edit／Write／Read、Codex 的 apply_patch）：碰 .env 與金鑰、憑證類檔案需要 user 同意
                 - 受保護檔分兩步，同一 session、同一組檔各自計數：kit 擁有的規則檔（AGENTS.md、docs/procedures/*.md），
                   以及公開契約與介面規範（docs/spec.md、DESIGN.md）。第 1 次 deny：規則檔要 agent 想想該不該放別處
@@ -806,7 +808,8 @@ NOTE_HELP = (
     "劃掉用 --note {key} done <編號> '原因'，會先要你再想一次。用單引號：雙引號裡的 $ 與反引號會被 shell 展開。"
 )
 NOTE_PROMPT = (
-    "先看這則訊息有沒有要記的，有就先記再動手：rule＝這個 session 都要守的做法、分工、限制、更正、否決，只管這一則的（「這次只改 X」）照做但不記；"
+    "先分清這則訊息要什麼。要專案的功能、輸出或文件改變：直接去做，不用記。user 說「以後都這樣」「記成規則」：寫進 docs/project-rules.md，不是記成下面的 rule。"
+    "其餘要記的先記再動手：rule＝user 要你在這個 session 怎麼工作（做法、分工、限制、更正、否決），照原話記，只管這一則的（「這次只改 X」）照做但不記；"
     "todo＝做不完、被岔開、附帶交代或你答應之後做的事；wait＝在等誰、等到後做什麼。"
     "清單上的待做也是這一輪的工作：先做這則訊息，接著做完現在做得了的待做，才回報；user 說這次只做某件事才留到下次。"
     "沒提到舊事項不等於取消；跟舊要求衝突時照新的，並劃掉舊的。"
@@ -874,10 +877,10 @@ def session_log(root, key, **event):
         handle.write(line.encode("utf-8"))
 
 
-def session_mark(root, key, op):
+def session_mark(root, key, op, **extra):
     """hook 自己的狀態行：寫不進去就說明並繼續，不擋住清單的注入與提醒。"""
     try:
-        session_log(root, key, op=op)
+        session_log(root, key, op=op, **extra)
     except OSError as exc:
         sys.stderr.write("collab_hook: %s 沒有記下（%s）\n" % (op, exc))
 
@@ -954,7 +957,8 @@ def user_prompt(data, root):
     if session_id is None:
         return 0
     key = session_key(session_id)
-    session_mark(root, key, "prompt")
+    prompt = data.get("prompt")
+    session_mark(root, key, "prompt", text=prompt[:SAID_MAX] if isinstance(prompt, str) else "")
     items = session_items(session_path(root, key))[0]
     listed = "session 清單：\n" + item_lines(items) if items else "session 清單目前是空的。"
     emit("\n".join([listed, NOTE_PROMPT, NOTE_HELP.format(key=key)]))
@@ -980,7 +984,8 @@ def note(argv):
 
 
 def note_command(argv):
-    usage = '用法：--note <清單代碼> add rule|todo|wait "內容" ｜ done <編號> "原因" [確認碼] ｜ list'
+    usage = ('用法：--note <清單代碼> add rule|todo|wait "內容" ｜ done <編號> "原因" [確認碼] ｜ list ｜ '
+             'allow %s <個數> "user 同意的原話"' % "|".join(GATED_AGENTS))
     if len(argv) < 2 or not re.match(r"[0-9a-f]{8}$", argv[0]):
         return fail(usage)
     root = project_root(os.getcwd())
@@ -1003,10 +1008,113 @@ def note_command(argv):
             return fail(NOTE_CONFIRM.format(key=key, label=KINDS[item["kind"]], why=rest[1], code=code,
                                             question=NOTE_QUESTIONS[item["kind"]], **{k: item[k] for k in ("id", "at", "text")}))
         session_log(root, owner, op="done", id=item["id"], why=rest[1])
+    elif op == "allow" and len(rest) == 3 and rest[0] in GATED_AGENTS and re.match(r"[1-9]\d?$", rest[1]):
+        quote = " ".join(rest[2].split())
+        said = agent_state(session_path(root, key))["said"]
+        if not quote or quote not in said or "ultracode" in quote.lower():
+            return fail("沒有放行：這句話不在 user 最新的訊息或回答裡，或只是 ultracode 這個關鍵字（它不算同意）。先問 user")
+        session_log(root, key, op="allow", what=rest[0], count=int(rest[1]), quote=quote)
+        emit("已放行 %s %s 個\n" % (rest[0], rest[1]))
+        return 0
     elif op != "list" or rest:
         return fail(usage)
     emit((item_lines(session_items(session_path(root, key))[0]) or "清單是空的") + "\n")
     return 0
+
+
+# ---- 開代理前的額度把關（只有 Claude 有這些工具）----
+AGENT_TOOLS = ("Agent", "Task", "Workflow")
+GATED_AGENTS = ("opus", "sonnet", "fork", "workflow", "other")
+SONNET_GAP = 60  # 秒；這段時間內的第二個 Sonnet 視為同時開
+SONNET_MAX = 3  # 每則 user 訊息之後；等於 docs/cold-review.md 的送審上限
+REASON_AGENT_MODEL = (
+    "開代理要明填 model，不然會沿用主對話的高階模型。照 AGENTS.md〈用最省的做法〉：先看能不能自己做完；"
+    "要派就選做得到的最低階模型，測試與小事用 haiku，審查用 sonnet。填好再開一次。"
+)
+REASON_AGENT_GATE = (
+    "這個（{what}）要 user 先同意才能開；開著 ultracode 也一樣。照 AGENTS.md〈用最省的做法〉，先看能不能自己做完，"
+    "或改用 haiku、一次一個 sonnet。真的需要才問 user：開幾個、什麼模型、大約多少花費、不開會少掉什麼。"
+    "user 不在就先做不需要它的部分。user 同意後在專案根目錄執行 "
+    "python3 tools/hooks/collab_hook.py --note {key} allow {what} <個數> 'user 同意的原話'，再開那一批。"
+    "不要改用別的工具、別的 session 或拆小來繞過。"
+)
+
+
+def agent_kind(tool_name, tool_input):
+    """haiku、GATED_AGENTS 其中之一；沒填 model 回 None。"""
+    values = tool_input if isinstance(tool_input, dict) else {}
+    if tool_name == "Workflow":
+        return "workflow"
+    if values.get("subagent_type") == "fork":
+        return "fork"
+    model = values.get("model")
+    if not isinstance(model, str) or not model.strip():
+        return None
+    return next((k for k in ("haiku", "sonnet", "opus") if k in model.lower()), "other")
+
+
+def agent_state(path):
+    """user 最新說的話、還沒用掉的同意、這則訊息之後開過的 Sonnet 時間。"""
+    state = {"said": "", "left": {}, "sonnet": [], "last": 0}
+    if not os.path.isfile(path):
+        return state
+    with open(path, encoding="utf-8") as handle:
+        for line in handle:
+            try:
+                event = json.loads(line)
+                op = event["op"]
+                if op == "prompt":
+                    state.update(said=" ".join(event.get("text", "").split()), sonnet=[])
+                elif op == "answer":
+                    state["said"] += " " + " ".join(event["text"].split())
+                elif op == "allow":
+                    state["left"][event["what"]] = state["left"].get(event["what"], 0) + event["count"]
+                elif op == "agent" and event["used"]:
+                    state["left"][event["what"]] -= 1
+                elif op == "agent":
+                    state["sonnet"].append(event["when"])
+                    state["last"] = event["when"]
+            except (ValueError, KeyError, TypeError):
+                continue  # 壞掉的行由 session_items 說明
+    return state
+
+
+def check_agent(data, root):
+    kind = agent_kind(data.get("tool_name"), data.get("tool_input"))
+    if kind == "haiku":
+        return None
+    if kind is None:
+        return REASON_AGENT_MODEL
+    session_id = session_id_of(data, root)
+    if session_id is None:
+        return REASON_AGENT_GATE.format(what=kind, key="<清單代碼>")
+    key = session_key(session_id)
+    path = session_path(root, key)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    try:
+        with session_lock(path):  # 平行開啟時，讀次數與記次數要在同一把鎖裡
+            state, now = agent_state(path), time.time()
+            used = state["left"].get(kind, 0) > 0
+            if not used and not (kind == "sonnet" and len(state["sonnet"]) < SONNET_MAX and now - state["last"] >= SONNET_GAP):
+                return REASON_AGENT_GATE.format(what=kind, key=key)
+            line = json.dumps({"op": "agent", "what": kind, "used": used, "when": now, "at": time.strftime("%Y-%m-%d %H:%M")})
+            with open(path, "ab") as handle:
+                handle.write((line + "\n").encode("utf-8"))
+    except OSError as exc:
+        return "無法核對代理用量（%s），先擋下；重試一次" % exc
+    return None
+
+
+def record_answers(data, root):
+    """問答工具的回答也算 user 說的話；只取 user 選的或填的，不取選項文字。"""
+    session_id = session_id_of(data, root)
+    response = data.get("tool_response")
+    answers = response.get("answers") if isinstance(response, dict) else None
+    if session_id is not None and isinstance(answers, dict):
+        session_mark(root, session_key(session_id), "answer", text=" ".join(str(v) for v in answers.values())[:SAID_MAX])
+
+
+SAID_MAX = 20000  # 字；只用來核對 user 同意的原話
 
 
 # ---- 結束前提問（SessionStart 記下已列過的題、Stop 列出本 session 新出現的題）----
@@ -1185,6 +1293,9 @@ def record_recipe(agent, data, root):
 
 
 def post_tool_use(agent, data, root):
+    if data.get("tool_name") == "AskUserQuestion":
+        record_answers(data, root)
+        return 0
     record_edits(agent, data, root)
     try:
         record_recipe(agent, data, root)
@@ -1386,7 +1497,9 @@ def pre_tool_use(agent, data, root, allow_push_main):
     tool_input = data.get("tool_input")
     cwd = data.get("cwd") or root
     command = adapters.shell_command(agent, tool_name, tool_input)
-    if command is not None:
+    if agent == "claude" and tool_name in AGENT_TOOLS:
+        reason = check_agent(data, root)
+    elif command is not None:
         reason = check_shell(command, cwd, root, allow_push_main)
     elif _BROWSER_TOOL.match(tool_name) and contains_file_url(tool_input):
         reason = _REASON_FILE_PREVIEW

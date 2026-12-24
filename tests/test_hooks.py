@@ -864,6 +864,93 @@ class CloseRound(unittest.TestCase):
             self.assertNotIn("block", done.stdout, event)
 
 
+class AgentGate(unittest.TestCase):
+    """開代理前的額度把關：便宜的放行，其他要登記 user 說過的同意。"""
+
+    def setUp(self):
+        self.repo = new_repo()
+        self.addCleanup(shutil.rmtree, self.repo, True)
+
+    def send(self, event, **extra):
+        done = hook("claude", dict({"hook_event_name": event, "cwd": self.repo, "session_id": "s1"}, **extra))
+        self.assertEqual((done.returncode, done.stderr), (0, ""))
+        return done.stdout
+
+    def open(self, tool="Agent", **tool_input):
+        """None＝放行；否則是擋下的理由。"""
+        out = self.send("PreToolUse", tool_name=tool, tool_input=tool_input)
+        if not out:
+            return None
+        reply = json.loads(out)["hookSpecificOutput"]
+        self.assertEqual(reply["permissionDecision"], "deny")
+        return reply["permissionDecisionReason"]
+
+    def say(self, text):
+        return re.search(r"--note ([0-9a-f]{8}) add", self.send("UserPromptSubmit", prompt=text)).group(1)
+
+    def allow(self, key, what, count, quote):
+        return run(["python3", CORE, "--note", key, "allow", what, str(count), quote], cwd=self.repo).returncode
+
+    def age_sonnets(self, key):
+        """把紀錄裡的開啟時間往前移，免得測試真的等一分鐘。"""
+        path = os.path.join(self.repo, ".git", "collab-session", key + ".jsonl")
+        with open(path, encoding="utf-8") as handle:
+            events = [json.loads(line) for line in handle]
+        with open(path, "w", encoding="utf-8") as handle:
+            for event in events:
+                if "when" in event:
+                    event["when"] -= 3600
+                handle.write(json.dumps(event, ensure_ascii=False) + "\n")
+
+    def test_haiku_is_free_and_model_must_be_explicit(self):
+        for _ in range(8):
+            self.assertIsNone(self.open(model="haiku", prompt="x"))
+        self.assertIn("明填 model", self.open(prompt="x"))
+        self.assertIn("明填 model", self.open(prompt="x", subagent_type="general-purpose"))
+
+    def test_expensive_agents_need_consent_quoted_from_the_user(self):
+        key = self.say("ultracode 幫我全面檢查")
+        cases = [("Workflow", {"script": "x"}, "workflow"), ("Agent", {"model": "opus"}, "opus"),
+                 ("Agent", {"subagent_type": "fork", "model": "haiku"}, "fork"), ("Task", {"model": "fable"}, "other")]
+        for tool, tool_input, what in cases:
+            self.assertIn("allow " + what, self.open(tool, **tool_input))
+            self.assertEqual(self.allow(key, what, 1, "可以開"), 1)
+            self.assertEqual(self.allow(key, what, 1, "ultracode"), 1)
+        self.say("可以，開 2 個 opus 就好")
+        self.assertEqual(self.allow(key, "opus", 2, "開 2 個 opus"), 0)
+        self.assertIsNone(self.open(model="opus"))
+        self.assertIsNone(self.open(model="claude-opus-5-6"))
+        self.assertIsNotNone(self.open(model="opus"))
+        self.assertIsNotNone(self.open("Workflow", script="x"))
+
+    def test_answers_count_as_consent_but_unpicked_options_do_not(self):
+        key = self.say("x")
+        self.send("PostToolUse", tool_name="AskUserQuestion", tool_input={"questions": [{"options": [{"label": "開一輪 workflow"}, {"label": "先不要"}]}]},
+                  tool_response={"questions": [{"options": [{"label": "開一輪 workflow"}]}], "answers": {"要開嗎？": "先不要"}})
+        self.assertEqual(self.allow(key, "workflow", 1, "開一輪 workflow"), 1)
+        self.send("PostToolUse", tool_name="AskUserQuestion", tool_input={}, tool_response={"answers": {"要開嗎？": "開一輪 workflow"}})
+        self.assertEqual(self.allow(key, "workflow", 1, "開一輪 workflow"), 0)
+        self.assertIsNone(self.open("Workflow", script="x"))
+
+    def test_one_sonnet_at_a_time(self):
+        key = self.say("x")
+        self.assertIsNone(self.open(model="sonnet"))
+        self.assertIn("allow sonnet", self.open(model="sonnet"))
+        for _ in range(2):
+            self.age_sonnets(key)
+            self.assertIsNone(self.open(model="sonnet"))
+        self.age_sonnets(key)
+        self.assertIsNotNone(self.open(model="sonnet"))
+        self.say("下一件事")
+        self.assertIsNone(self.open(model="sonnet"))
+
+    def test_parallel_sonnets_only_let_one_through(self):
+        self.say("x")
+        with concurrent.futures.ThreadPoolExecutor(5) as pool:
+            replies = list(pool.map(lambda _: self.open(model="sonnet"), range(5)))
+        self.assertEqual(replies.count(None), 1)
+
+
 class SessionList(unittest.TestCase):
     """session 清單：user 的要求、待做、等候在壓縮後與每則訊息帶回來，還有待做時結束前擋一次。"""
 
@@ -1409,7 +1496,7 @@ class InstallWithHooks(unittest.TestCase):
             self.assertTrue(os.path.isfile(os.path.join(self.repo, rel)), rel)
         report = done.stdout.split("== 安裝的 hook", 1)[1]
         for line in (".claude/settings.json（claude）", ".codex/hooks.json（codex）",
-                     "PreToolUse（matcher: ^(?:Bash|PowerShell|Edit|Write|MultiEdit|Read|mcp__.*(?:browser|playwright|devtools|cua_repl).*)$）",
+                     "PreToolUse（matcher: ^(?:Bash|PowerShell|Agent|Task|Workflow|Edit|Write|MultiEdit|Read|mcp__.*(?:browser|playwright|devtools|cua_repl).*)$）",
                      "PreToolUse（matcher: ^(?:Bash|PowerShell|apply_patch|mcp__.*(?:browser|playwright|devtools|cua_repl).*)$）",
                      "SessionStart（matcher: startup|resume|clear|compact）", "git pre-commit"):
             self.assertIn(line, report)

@@ -72,8 +72,8 @@ def desired(agent, allow_push_main):
     return {
         "SessionStart": [{"matcher": start_matcher, "hooks": [start]}],
         "UserPromptSubmit": [{"hooks": [prompt]}],
-        "PreToolUse": [{"matcher": "^(?:Bash|PowerShell|Edit|Write|MultiEdit|Read|" + BROWSER_TOOLS + ")$", "hooks": [pre]}],
-        "PostToolUse": [{"matcher": "^(?:Edit|Write|MultiEdit|NotebookEdit|Bash|PowerShell)$", "hooks": [post]}],
+        "PreToolUse": [{"matcher": "^(?:Bash|PowerShell|Agent|Task|Workflow|Edit|Write|MultiEdit|Read|" + BROWSER_TOOLS + ")$", "hooks": [pre]}],
+        "PostToolUse": [{"matcher": "^(?:Edit|Write|MultiEdit|NotebookEdit|Bash|PowerShell|AskUserQuestion)$", "hooks": [post]}],
         "Stop": [{"hooks": [stop]}],
     }
 
@@ -85,8 +85,9 @@ PURPOSE = {
     "UserPromptSubmit": "每則 user 訊息帶出 session 清單（要求、待做、等候），要 agent 先記下新的再動手（存在 .git 內）",
     "PreToolUse": "push main / master／預設分支、force push、碰 .env 與金鑰檔要 user 同意（Claude 用權限提示）；"
     "擋用 file:// 開本機頁面；改 AGENTS.md、docs/procedures/、docs/spec.md、DESIGN.md 第 1 次擋下，第 2 次起交給 user；"
-    "跑全套測試、Windows 上含反斜線的 sed -i 第 1 次擋下提醒",
-    "PostToolUse": "記下檔案工具改過的檔；shell 指令先失敗後成功時記一筆成功方法候選（都存在 .git 內，不進工作樹）",
+    "跑全套測試、Windows 上含反斜線的 sed -i 第 1 次擋下提醒；"
+    "Claude 開代理時，Haiku 與一次一個 Sonnet 放行，Opus、fork、workflow（含 ultracode）等要 user 同意",
+    "PostToolUse": "記下檔案工具改過的檔與 user 在問答工具的回答（核對同意用）；shell 指令先失敗後成功時記一筆成功方法候選（都存在 .git 內，不進工作樹）",
     "Stop": "結束回合時還有沒 commit 的改動就擋一次，提醒照 docs/procedures/close-round.md 收尾；"
     "另列開工後 shell 改的檔與 ROADMAP 新增的行（同樣內容只提醒一次）；QUESTIONS.md 有本 session 還沒列給 user 的未答題時，"
     "擋一次要 agent 結束前用問答工具問完（每題同一 session 只提醒一次）；session 清單還有待做時，每則 user 訊息之後最多擋一次",
