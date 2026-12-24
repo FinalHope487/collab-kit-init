@@ -443,6 +443,9 @@ while IFS= read -r f; do
     # README.md 與 SKILL.md 只允許在選用 hook 的章節提 Codex，由 tests/test_hooks.py 逐章節檢查。
     skills/collab-kit-init/assets/hooks/*|skills/collab-kit-init/scripts/merge_hooks.py|skills/collab-kit-init/scripts/install.sh|skills/collab-kit-init/SKILL.md|README.md)
       pat='chatgpt|sonnet' ;;
+    # 模型選型表要列出各家型號名稱，只有這一檔可以出現 sonnet。
+    skills/collab-kit-init/assets/procedures/model-selection.md)
+      pat='chatgpt|codex' ;;
     *) pat='chatgpt|codex|sonnet' ;;
   esac
   if grep -qiE "$pat" "$KIT/$f" 2>/dev/null; then ext="$ext$f "; fi
