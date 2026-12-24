@@ -454,7 +454,7 @@ done <<< "$REPO_FILES"
 check "整個 repo 不提 chatgpt；sonnet 只允許出現在模型分工與 hook 相關檔；codex 只允許出現在 hook 相關檔（命中請見括號）（命中:${ext:- 無}）" "[ -z \"\$ext\" ]"
 priv="$(grep -il 'HANDOFF' "$KIT/README.md" 2>/dev/null)"
 check "README 不提已刪的 HANDOFF" "[ -z \"\$priv\" ]"
-plat="$(grep -rilE --exclude-dir=quota-notice --exclude=collab_hook.py 'AskUserQuestion|subagent' "$ASSETS" "$KIT/skills/collab-kit-init/SKILL.md" 2>/dev/null | tr '\n' ' ')"
+plat="$(grep -rilE --exclude-dir=quota-notice --exclude-dir=__pycache__ --exclude=collab_hook.py 'AskUserQuestion|subagent' "$ASSETS" "$KIT/skills/collab-kit-init/SKILL.md" 2>/dev/null | tr '\n' ' ')"
 check "assets（hook 主程式除外，它要認得各平台的工具名稱）與 SKILL.md 不含單一平台專有詞（命中:${plat:- 無}）" "[ -z \"\$plat\" ]"
 check "規則檔第一行就是先讀 STATE.md" "[ \"\$(head -n 1 \"\$RULES_SRC\")\" = '開工第一件事：先讀 \`STATE.md\`。' ]"
 # 文字契約：規則與程序裡會改變 agent 行為的條文。一列一條：has（要出現）／lacks（不得出現）、檔案代號、

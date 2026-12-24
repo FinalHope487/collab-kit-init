@@ -13,6 +13,7 @@ import sys
 import time
 import tempfile
 import unittest
+from unittest import mock
 import warnings
 
 # 測試裡為了簡短用了 open(...).read()，關掉 ResourceWarning 的雜訊（只影響本測試檔）
@@ -932,6 +933,109 @@ class AgentGate(unittest.TestCase):
         self.assertEqual(self.allow(key, "workflow", 1, "開一輪 workflow"), 0)
         self.assertIsNone(self.open("Workflow", script="x"))
 
+    def test_one_consent_is_registered_once_and_ends_with_the_next_message(self):
+        key = self.say("可以，開 2 個 opus")
+        self.assertEqual(self.allow(key, "opus", 2, "開 2 個 opus"), 0)
+        self.assertEqual(self.allow(key, "opus", 2, "開 2 個 opus"), 1)
+        self.assertEqual(self.allow(key, "opus", 1, "可以"), 1)
+        self.assertIsNone(self.open(model="opus"))
+        self.say("算了，不要開任何代理")
+        self.assertIsNotNone(self.open(model="opus"))
+
+    def test_a_new_answer_can_be_registered_but_the_old_quote_cannot(self):
+        key = self.say("好，開 1 個 opus")
+        self.assertEqual(self.allow(key, "opus", 1, "開 1 個 opus"), 0)
+        self.assertIsNone(self.open(model="opus"))
+        self.send("PostToolUse", tool_name="AskUserQuestion", tool_input={}, tool_response={"answers": {"再開嗎？": "再開 1 個"}})
+        self.assertEqual(self.allow(key, "opus", 1, "開 1 個 opus"), 1)
+        self.assertEqual(self.allow(key, "opus", 1, "再開 1 個"), 0)
+        self.assertIsNone(self.open(model="opus"))
+
+    def test_fragments_are_not_a_quote(self):
+        key = self.say("ultracode 幫我全面檢查 the repo")
+        for quote in ("ultracod", "ultra", "ultracode", "幫", "全面", "a", "th", "", "，"):
+            self.assertEqual(self.allow(key, "workflow", 1, quote), 1, quote)
+
+    def test_agreed_sonnets_count_towards_the_free_ones(self):
+        key = self.say("開 2 個 sonnet")
+        self.assertEqual(self.allow(key, "sonnet", 2, "開 2 個 sonnet"), 0)
+        self.assertEqual([self.open(model="sonnet") is None for _ in range(3)], [True, True, False])
+
+    def test_only_the_latest_message_is_kept(self):
+        key = self.say("第一則的內容")
+        self.say("第二則的內容")
+        folder = os.path.join(self.repo, ".git", "collab-session")
+        text = "".join(open(os.path.join(folder, name), encoding="utf-8").read() for name in os.listdir(folder))
+        self.assertNotIn("第一則", text)
+        self.assertIn("第二則", text)
+
+    def test_push_to_main_follows_the_users_own_words_this_round(self):
+        def push(command, agent="claude"):
+            done = hook(agent, {"hook_event_name": "PreToolUse", "cwd": self.repo, "session_id": "s1", "tool_name": "Bash", "tool_input": {"command": command}})
+            return json.loads(done.stdout)["hookSpecificOutput"]["permissionDecision"] if done.stdout else None
+        key = self.say("改好了，推到 main")
+        self.assertEqual(push("git push origin main"), "ask")
+        self.assertEqual(self.allow(key, "push", 1, "推到 main"), 0)
+        self.assertEqual(push("git push origin main && git push --force origin main"), "ask")
+        for gone in ("git push origin --delete main", "git push origin :main", "git push origin :refs/heads/main", "git push origin :heads/main",
+                     "git push origin -qd main", "git push origin --del main", "git push -d origin main"):
+            self.assertEqual(push(gone), "ask", gone)
+        self.assertIsNone(push("git push origin main"))
+        self.assertEqual(push("git push origin main"), "ask")
+        for noisy in ("git push origin main && pytest", "pytest && git push origin main"):
+            replies = [push(noisy) for _ in range(3)]
+            self.assertNotIn(None, replies, noisy)
+            self.assertEqual(replies[-1], "ask", noisy)
+        note = "python3 tools/hooks/collab_hook.py --note %s allow push 1 '幫我 git push origin main'" % key
+        self.assertIsNone(push(note))
+        head = note.split(" allow ")[0]
+        for trick in (note + " && git push origin main", note + "; git push origin main", note + "\ngit push origin main",
+                      note.replace("'幫我 git push origin main'", '"$(git push origin main)"'),
+                      head + " list \\' ; git push origin main ; echo \\'", head + " list # it's\ngit push origin main\n# '",
+                      head + " add todo 'it'\\''s' ; git push origin main ; echo 'a'\\''b'",
+                      head + ' add todo "D:\\x\\" ; git push origin main #"', head + " add todo '\u2019; git push origin main #'"):
+            self.assertEqual(push(trick), "ask", trick)
+        key = self.say("這次也推到 main")
+        self.assertEqual(self.allow(key, "push", 1, "這次也推到 main"), 0)
+        self.assertEqual(push("git push --force origin main"), "ask")
+        self.assertIsNone(push("git push origin main", "codex"))
+        self.say("下一件事")
+        self.assertEqual(push("git push origin main", "codex"), "deny")
+
+    def test_workflow_without_a_model_is_returned_even_with_consent(self):
+        key = self.say("可以，開 1 個 workflow")
+        self.assertEqual(self.allow(key, "workflow", 1, "開 1 個 workflow"), 0)
+        self.assertIn("有 1 個 agent() 沒寫 model", self.open("Workflow", script="agent('a', {model: 'haiku'}); agent('b')"))
+        path = os.path.join(self.repo, "flow.js")
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write("agent('b', {label: 'x'})")
+        self.assertIn("沒寫 model", self.open("Workflow", scriptPath=path))
+        self.assertIsNone(self.open("Workflow", script="agent('a', {model: 'haiku'})"))
+        reason = self.open("Workflow", script="agent('a', {model: 'haiku'}); agent('b', {model: M})")
+        self.assertIn("haiku 1 處", reason)
+        self.assertIn("看不出來 1 處", reason)
+        self.assertIn("看不出來 1 處", self.open("Workflow", name="saved"))
+
+    def test_models_are_read_from_the_script_not_from_text(self):
+        cases = [
+            ("agent('x', {model: 'haiku'})", ["haiku"]), ("agent('x')", [None]),
+            ("agent('用 model: haiku', {label: 'model'})", [None]),
+            ("agent(`a ${f({model: 'opus'})} b`, {model: \"sonnet\", effort: 'low'})", ["sonnet"]),
+            ("// agent('x')\n/* agent('z') */ agent('y', {schema: {properties: {model: {type: 'string'}}}})", [None]),
+            ("agent('x', opts)", ["?"]), ("agent('x', {...base, label: 'a'})", ["?"]), ("const a = agent; a('x')", ["?"]),
+            ("items.map(i => () => agent(p(i), {label: i, model: i.big ? 'opus' : 'haiku'}))", ["?"]),
+            ("await workflow('deep')", ["?"]), ("log('agent(1)'); agent(a / b, {model: 'haiku'})", ["haiku"]),
+            ("s.replace(/['\"`]/g, ''); agent('don\\'t', {model: 'opus'},)", ["opus"]),
+            ("agent('x', {'model': 'haiku'})", ["haiku"]), ('agent("x", {"label": "model", "model": "opus"})', ["opus"]),
+            ("agent('x', {'label': 'model'})", [None]), ("agent('x', {model})", ["?"]), ("agent(\n" * 5000, [None] * 5000),
+            ("agent('沒關的", [None]), ("agent(`沒關的 ${", [None]), ("", []),
+        ]
+        sys.path.insert(0, os.path.dirname(CORE))
+        self.addCleanup(sys.path.remove, os.path.dirname(CORE))
+        import collab_adapters
+        for script, wanted in cases:
+            self.assertEqual(collab_adapters.workflow_models(script), wanted, script)
+
     def test_one_sonnet_at_a_time(self):
         key = self.say("x")
         self.assertIsNone(self.open(model="sonnet"))
@@ -949,6 +1053,113 @@ class AgentGate(unittest.TestCase):
         with concurrent.futures.ThreadPoolExecutor(5) as pool:
             replies = list(pool.map(lambda _: self.open(model="sonnet"), range(5)))
         self.assertEqual(replies.count(None), 1)
+
+
+class RealData(unittest.TestCase):
+    """被 git 忽略的真實資料：每則訊息備份，指令改到就告訴 agent 備份在哪。"""
+
+    def setUp(self):
+        self.repo = new_repo()
+        self.addCleanup(shutil.rmtree, self.repo, True)
+        self.write(".gitignore", "data/\nnode_modules/\n*.db\n")
+        self.write("data/notes.json", "[1, 2]")
+
+    def write(self, rel, text):
+        path = os.path.join(self.repo, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(text)
+
+    def send(self, event, agent="claude", **extra):
+        done = hook(agent, dict({"hook_event_name": event, "cwd": self.repo, "session_id": "s1"}, **extra))
+        self.assertEqual((done.returncode, done.stderr), (0, ""))
+        return done.stdout
+
+    def ran(self, agent="claude"):
+        """指令跑完後 hook 告訴 agent 的話；沒有就是空字串。"""
+        out = self.send("PostToolUse", agent, tool_name="Bash", tool_input={"command": "python app.py add x"}, tool_response={})
+        return json.loads(out)["hookSpecificOutput"]["additionalContext"] if out else ""
+
+    def test_a_trial_run_that_changes_real_data_is_reported_with_a_working_backup(self):
+        for agent in ("claude", "codex"):
+            self.write("data/notes.json", "[1, 2]")
+            self.send("UserPromptSubmit", agent, prompt="x")
+            self.assertEqual(self.ran(agent), "")
+            self.write("data/notes.json", "[1, 2, 3]")
+            told = self.ran(agent)
+            self.assertIn("data/notes.json", told)
+            backup, now = re.search(r"開始時：(.+?)；現在的內容：(.+?)）", told).groups()
+            self.assertEqual(open(now, encoding="utf-8").read(), "[1, 2, 3]")
+            self.write("data/notes.json", "[1, 2, 3, 4]")
+            self.assertEqual(self.ran(agent), "")  # 還原前只說一次
+            shutil.copyfile(backup, os.path.join(self.repo, "data", "notes.json"))
+            self.assertEqual(self.ran(agent), "")  # 還原後不再提
+            self.write("data/notes.json", "[]")
+            self.assertIn("data/notes.json", self.ran(agent))
+
+    def test_deleted_and_database_files_are_noticed(self):
+        self.write("app.db", "v1")
+        self.send("UserPromptSubmit", prompt="x")
+        os.unlink(os.path.join(self.repo, "data", "notes.json"))
+        self.write("app.db", "version2")
+        told = self.ran()
+        self.assertIn("data/notes.json", told)
+        self.assertIn("app.db", told)
+
+    def test_a_database_in_use_is_neither_copied_nor_blindly_restored(self):
+        self.write("busy.db", "v1")
+        self.write("busy.db-wal", "pending")
+        self.write("idle.db", "v1")
+        self.send("UserPromptSubmit", prompt="x")
+        self.write("busy.db", "changed")
+        self.write("idle.db", "changed")
+        self.write("idle.db-wal", "pending")
+        told = self.ran()
+        self.assertNotIn("busy.db", told)
+        self.assertRegex(told, r"idle\.db.*先停掉使用它的程式")
+
+    def test_the_next_message_starts_from_the_current_content(self):
+        self.send("UserPromptSubmit", prompt="x")
+        self.write("data/notes.json", "[1, 2, 3]")
+        self.assertIn("data/notes.json", self.ran())
+        self.send("UserPromptSubmit", prompt="y")
+        self.assertEqual(self.ran(), "")
+
+    def test_a_failed_backup_never_points_at_the_previous_round(self):
+        self.send("UserPromptSubmit", prompt="x")
+        self.write("data/notes.json", "user 自己改的")
+        sys.path.insert(0, os.path.dirname(CORE))
+        self.addCleanup(sys.path.remove, os.path.dirname(CORE))
+        import collab_hook
+        with mock.patch.object(collab_hook, "file_digest", side_effect=PermissionError("鎖住")), mock.patch("sys.stderr"):
+            collab_hook.snapshot_data(self.repo, collab_hook.session_key("s1"))
+        self.write("data/notes.json", "又改了")
+        self.assertEqual(self.ran(), "")
+
+    def test_only_databases_are_kept_from_a_big_data_folder(self):
+        for i in range(51):
+            self.write("data/%d.txt" % i, "x")
+        self.write("data/app.db", "v1")
+        self.write("data/generated/deep.db", "v1")
+        self.send("UserPromptSubmit", prompt="x")
+        for rel in ("data/notes.json", "data/app.db", "data/generated/deep.db"):
+            self.write(rel, "changed")
+        told = self.ran()
+        self.assertIn("data/app.db", told)
+        self.assertNotIn("notes.json", told)
+        self.assertNotIn("deep.db", told)
+
+    def test_dependencies_and_test_data_are_left_alone(self):
+        skipped = ("node_modules/pkg/data/a.json", "e2e-data/app.db", "server/demo2-data/app.db", ".pytest_cache/x.db", "data/test/a.json",
+                   "data/classifier-credentials.json", "data/api_token.json", "data/auth.json", "data/cookies.json", "data/apikeys.json", "data/keys.json", "data/app_key.json", "data/backup-1.db")
+        os.unlink(os.path.join(self.repo, "data", "notes.json"))
+        for rel in skipped:
+            self.write(rel, "1")
+        self.send("UserPromptSubmit", prompt="x")
+        for rel in skipped:
+            self.write(rel, "22")
+        self.assertEqual(self.ran(), "")
+        self.assertFalse(os.path.exists(os.path.join(self.repo, ".git", "collab-data")))
 
 
 class SessionList(unittest.TestCase):
