@@ -58,7 +58,8 @@ skills/collab-kit-init/
 ├── assets/project-rules.md、testing.md、cold-review.md → docs/
 ├── assets/outline.py               → tools/outline.py
 ├── assets/design/                  → DESIGN.md、docs/uiux-*.md（預設安裝，--no-design 不裝）
-├── assets/hooks/                   → tools/hooks/、git pre-commit（預設安裝，--no-hooks 不裝）
+├── assets/agents/                  → docs/agents/（各家工具的說明檔；沒有專屬檔的工具用 generic.md）
+├── assets/hooks/                   → tools/hooks/、git pre-commit 與 pre-push（預設安裝，--no-hooks 不裝）
 ├── assets/quota-notice/            → .claude/skills/quota-notice/（Claude Code 額度提醒 mod，預設安裝，--no-quota-notice 不裝；測試：claude plugin test）
 ├── scripts/merge_hooks.py          把 hooks 區塊合併進各 agent 的設定檔（見〈hook〉）
 └── assets/environment.md           需要時手動複製成 docs/environment.md
@@ -66,7 +67,7 @@ skills/collab-kit-init/
 
 ## hook
 
-`install.sh` 預設就裝 hook（會改專案的 `.claude/settings.json`、`.codex/hooks.json` 與 git 的 `pre-commit`），加 `--no-hooks` 不裝；`--with-hooks` 是舊參數，等同預設。安裝報告的〈安裝的 hook〉段逐項列出事件、matcher、作用與設定檔，安裝的 agent 要原樣列給 user；`--no-hooks` 時寫「未安裝 hook」。**Claude Code 與 Codex 都用 hook，共用同一份核心**，兩邊相同條件執行相同動作；差異只在輸入格式（集中在 `collab_adapters.py`）與 Codex 專屬的設定。
+`install.sh` 預設就裝 hook（會改專案的 `.claude/settings.json`、`.codex/hooks.json`、`.agents/hooks.json` 與 git 的 `pre-commit`、`pre-push`），加 `--no-hooks` 不裝；`--with-hooks` 是舊參數，等同預設。安裝報告的〈安裝的 hook〉段逐項列出事件、matcher、作用與設定檔，安裝的 agent 要原樣列給 user；`--no-hooks` 時寫「未安裝 hook」。**Claude Code 與 Codex 都用 hook，共用同一份核心**，兩邊相同條件執行相同動作；差異只在輸入格式（集中在 `collab_adapters.py`）與 Codex 專屬的設定。
 
 | 項目 | 做什麼 | Claude Code 與 Codex |
 |---|---|---|
@@ -77,7 +78,8 @@ skills/collab-kit-init/
 | `PreToolUse`（檔案工具） | 碰 `.env` 與金鑰憑證檔需要 user 同意。受保護檔分兩步（同一 session、同一組檔案計次）：kit 擁有的 `AGENTS.md`、`docs/procedures/*.md`，以及公開契約與介面規範 `docs/spec.md`、`DESIGN.md`。第 1 次擋下：規則檔要 agent 想想有沒有更適合的位置（`docs/project-rules.md`、`STATE.md`、`DECISIONS.md`，或寫進 `QUESTIONS.md` 提議回提 kit），契約檔要 agent 確認 user 已明確同意這次修改；理由另寫還沒問過 user 時的做法：不重試、不停下來等，在 `QUESTIONS.md` 開一題（`docs/spec.md`、`DESIGN.md` 另寫 `<檔名>.proposed.md`），先做不依賴它的工作，做完和其他題一起問。第 2 次起 Claude 回 `ask` 由 user 在權限提示決定；Codex 不支援 `ask`，第 2 次仍擋並說明 user 已在問答裡同意就再改一次，第 3 次放行 | 核心共用；Claude 取 `tool_input.file_path`（`Edit`／`Write`／`Read`），Codex 從 `apply_patch` 的 patch 文字解析路徑，差異集中在 `collab_adapters.py` |
 | `UserPromptSubmit`＋`PostToolUse`（真實資料） | 每則 user 訊息先備份被 git 忽略的 `data/` 檔案與資料庫檔（`.db`、`.sqlite`、`.sqlite3`）到 `.git/collab-data/`，每檔留 5 份；整個被忽略的資料夾只看最上層，路徑含 e2e、test、demo、cache 等字的與金鑰憑證檔略過；shell 指令跑完發現內容變了，就告訴 agent 哪個檔變了、開始時與現在的內容各存在哪，確定是自己試跑造成的才還原。不擋指令，因為執行前看不出會寫什麼。`data/` 超過 50 個檔時只顧資料庫；單檔超過 5 MB 的、或正在使用中的 SQLite（有內容的 `-wal`）不備份，也不提醒。 |
 | `PostToolUse`＋`Stop`（收尾提醒） | 記下本 session 用檔案工具改過的檔（紀錄在 `.git/collab-close-round/`，不進工作樹）；shell 指令同一程式先失敗、後用不同指令成功時，記一筆成功方法候選到 `.git/collab-recipes/`（只記指令、平台、時間；只在要求整理成功方法時判斷要不要寫進 `docs/troubleshooting.md`；兩邊的結束碼欄位未實機驗證，拿不到就不記）；結束回合時還有沒 commit 的就擋一次，提醒照 `docs/procedures/close-round.md` 收尾；同一批編輯只提醒一次，再改過才再提醒。本來就要擋時順便列出：開工後才變成未提交、不在檔案工具紀錄裡的檔（shell 或別的 session 改的），以及開工後 `ROADMAP.md`、`ROADMAP/` 新增的行（要 agent 逐條確認是否本輪該做）；這兩項多半是別的 session 造成的，不單獨擋，免得沒事也續跑一次、浪費額度。`QUESTIONS.md` 有本 session 開工注入或先前提醒都沒列過的未答題時，也擋一次，要 agent 結束前用內建問答工具問完（每題同一 session 只提醒一次；按停止時不會問，下次開工由 `SessionStart` 補問）。已續跑過一次（`stop_hook_active`）或只是等背景工作時不擋；不 commit、不 push。中斷時的改動抓不到 | 核心共用；Claude 記 `Edit`／`Write`／`MultiEdit`／`NotebookEdit`，Codex 記 `apply_patch`。`Stop` 一律輸出 JSON |
-| git `pre-commit` | Markdown 不超過 32 KiB、`STATE.md` 不超過 6 KiB、`CLAUDE.md` 有匯入 `AGENTS.md` 與 `STATE.md`、產生區塊（`<!-- generated: 名稱 -->` 到 `<!-- /generated: 名稱 -->`）等於 `tools/gen/<名稱>.py` 的輸出（擋 commit）；文件引用的路徑不存在、產生腳本不存在（只警告） | 與 agent 無關，人與兩個 agent 都適用 |
+| git `pre-push` | 推 `main`／`master`／預設分支（`--allow-push-main` 時不擋）、force push、刪除遠端的這些分支要 user 同意。人在終端機會問一次；agent 沒有終端機，直接擋下，附上 `COLLAB_USER_OK='user 的原話'` 才放行並記在 `.git/collab-user-ok.log`。任何工具都有效；原話是不是真的，腳本查不出來 |
+| git `pre-commit` | 新增金鑰檔或金鑰內容擋下（放行方式同上）；Markdown 不超過 32 KiB、`STATE.md` 不超過 6 KiB、`CLAUDE.md` 有匯入 `AGENTS.md` 與 `STATE.md`、產生區塊（`<!-- generated: 名稱 -->` 到 `<!-- /generated: 名稱 -->`）等於 `tools/gen/<名稱>.py` 的輸出（擋 commit）；文件引用的路徑不存在、產生腳本不存在（只警告） | 與 agent 無關，人與兩個 agent 都適用 |
 
 - 需要 user 同意的動作（push `main` / `master`／預設分支、force push、密鑰檔、受保護檔第 2 次起）：Claude 回 `ask`，user 在原生權限提示按允許後由 agent 執行。Codex 的 `PreToolUse` 不支援 `ask`（回 `ask` 會讓工具照樣執行），一律 `deny`：push 與密鑰檔要 agent 用內建問答工具問 user，user 同意後由 user 自己執行；受保護檔 user 在問答裡同意後，agent 再改一次即放行。
 - `docs/spec.md`、`DESIGN.md` 還沒取得同意時，agent 把修改後的完整內容寫進 `<檔名>.proposed.md`（不受擋），並在 `QUESTIONS.md` 開一題；user 同意後由 agent 改原檔。
@@ -91,6 +93,17 @@ skills/collab-kit-init/
 - Claude Code：互動 session 要先接受專案信任對話框，設定檔裡的 hook 才會執行。
 - hook 只是護欄：兩邊的文件都說明 hook 逾時或出錯時工具會照常執行。腳本出錯一律以結束碼 1 收場，不用結束碼 2（兩邊都當成「阻擋」）。
 - 需要 `python3`（3.7 以上）與 POSIX `sh`；不支援 Windows 的 `commandWindows`。Codex 端的行為依官方文件模擬驗證，未經 Codex 實機測試。
+
+### 哪些工具實測過
+
+| 工具 | hook | 狀態 |
+|---|---|---|
+| Claude Code | `.claude/settings.json` | 日常使用中 |
+| Codex | `.codex/hooks.json` | 依官方文件模擬；開子代理的把關沒有在實機確認 |
+| agy（Antigravity） | `.agents/hooks.json` | 依官方文件撰寫，沒有在實機確認 |
+| 其他工具 | 沒有 hook | 開工與收尾自己跑 `collab_hook.py --start`、`--finish`，加上 git 自己的保護 |
+
+用 `python3 tools/hooks/collab_hook.py --health` 看每家最後一次觸發的時間；沒觸發就照 `docs/agents/generic.md` 做。
 
 ### Codex 端：裝了不一定生效
 

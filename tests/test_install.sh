@@ -34,7 +34,7 @@ echo "== 全新專案 =="
 P="$WORK/fresh"; mkdir -p "$P"; git -C "$P" init -q
 bash "$INSTALL" --layout root --project "$P" > "$WORK/fresh.out" 2>&1; RC=$?
 check "腳本結束碼 0" "[ $RC -eq 0 ]"
-check "預設安裝 hook：tools/hooks、兩份設定檔、pre-commit 都在" "[ -f \"\$P/tools/hooks/collab_hook.py\" ] && [ -f \"\$P/.claude/settings.json\" ] && [ -f \"\$P/.codex/hooks.json\" ] && [ -f \"\$P/.git/hooks/pre-commit\" ]"
+check "預設安裝 hook：tools/hooks、三份設定檔、pre-commit 與 pre-push 都在" "[ -f \"\$P/tools/hooks/collab_hook.py\" ] && [ -f \"\$P/.claude/settings.json\" ] && [ -f \"\$P/.codex/hooks.json\" ] && [ -f \"\$P/.agents/hooks.json\" ] && [ -f \"\$P/.git/hooks/pre-commit\" ] && [ -f \"\$P/.git/hooks/pre-push\" ]"
 check "報告有〈安裝的 hook〉並逐項列出事件與設定檔" "grep -q '== 安裝的 hook' \"\$WORK/fresh.out\" && grep -q '.claude/settings.json（claude）' \"\$WORK/fresh.out\" && grep -q '.codex/hooks.json（codex）' \"\$WORK/fresh.out\" && grep -qF -- '- PreToolUse（matcher: ^(?:Bash|PowerShell|Agent|Task|Workflow|Edit|Write|MultiEdit|Read|mcp__.*(?:browser|playwright|devtools|cua_repl).*)\$）：' \"\$WORK/fresh.out\" && grep -q -- '- Stop：' \"\$WORK/fresh.out\""
 P2="$WORK/fresh-nohooks"; mkdir -p "$P2"; git -C "$P2" init -q
 bash "$INSTALL" --layout root --project "$P2" --no-hooks --no-quota-notice > "$WORK/nohooks.out" 2>&1; RC=$?
@@ -361,12 +361,12 @@ if command -v python3 >/dev/null 2>&1; then
   check "--with-hooks 加 --backup-dir：舊 settings.json 備份在 <dir>/.claude/settings.json" "grep -q 'Bash(ls)' \"\$BK/.claude/settings.json\" && ! grep -q collab_hook \"\$BK/.claude/settings.json\""
   check "--with-hooks 加 --backup-dir：舊 .codex/hooks.json 備份在 <dir>/.codex/hooks.json" "grep -q 'my-codex-config' \"\$BK/.codex/hooks.json\" && ! grep -q collab_hook \"\$BK/.codex/hooks.json\""
   check "--with-hooks 加 --backup-dir：index.md 列出 settings.json 與 hooks.json" "grep -q '.claude/settings.json' \"\$BK/index.md\" && grep -q '.codex/hooks.json' \"\$BK/index.md\""
-  check "--with-hooks：清單列 tools/hooks 的三個腳本，不列設定檔" "[ \"\$(grep -c '  tools/hooks/' \"\$P/.collab-kit-manifest\")\" = 3 ] && ! grep -q 'settings.json' \"\$P/.collab-kit-manifest\""
+  check "--with-hooks：清單列 tools/hooks 的全部腳本，不列設定檔" "[ \"\$(grep -c '  tools/hooks/' \"\$P/.collab-kit-manifest\")\" = \"\$(ls \"\$ASSETS\"/hooks/*.py | grep -c .)\" ] && ! grep -q 'settings.json' \"\$P/.collab-kit-manifest\""
   printf '# local edit\n' >> "$P/.git/hooks/pre-commit"
   bash "$INSTALL" --layout root --project "$P" --with-hooks --backup-dir "$BK" > "$WORK/bkhooks2.out" 2>&1; RC=$?
   check "--with-hooks 重裝（pre-commit 被改過）：結束碼 0，舊 pre-commit 備份在 <dir>/git-hooks/pre-commit、index.md 有記、專案與 .git/hooks 內沒有 .bak" "[ $RC -eq 0 ] && grep -q 'local edit' \"\$BK/git-hooks/pre-commit\" && grep -q 'git-hooks/pre-commit' \"\$BK/index.md\" && no_bak_in \"\$P\" && no_bak_in \"\$P/.git/hooks\""
   bash "$INSTALL" --layout root --project "$P" --no-hooks --backup-dir "$BK" > "$WORK/bkhooks3.out" 2>&1; RC=$?
-  check "加 --no-hooks 重裝：結束碼 0，清單仍保留三個 hook 腳本的條目" "[ $RC -eq 0 ] && [ \"\$(grep -c '  tools/hooks/' \"\$P/.collab-kit-manifest\")\" = 3 ]"
+  check "加 --no-hooks 重裝：結束碼 0，清單仍保留全部 hook 腳本的條目" "[ $RC -eq 0 ] && [ \"\$(grep -c '  tools/hooks/' \"\$P/.collab-kit-manifest\")\" = \"\$(ls \"\$ASSETS\"/hooks/*.py | grep -c .)\" ]"
 else
   echo "  skip  --with-hooks 加 --backup-dir（沒有 python3）"
 fi
@@ -378,16 +378,16 @@ M="$P/.collab-kit-manifest"
 md5_of() { tr -d '\r' < "$1" | md5sum | cut -c1-32; }
 check "清單存在" "[ -f \"\$M\" ]"
 check "清單列 AGENTS.md 與其雜湊" "grep -qx \"\$(md5_of \"\$P/AGENTS.md\")  AGENTS.md\" \"\$M\""
-for src in "$ASSETS"/procedures/*.md; do
-  n="docs/procedures/$(basename "$src")"
+for src in "$ASSETS"/procedures/*.md "$ASSETS"/agents/*.md; do
+  n="docs/$(basename "$(dirname "$src")")/$(basename "$src")"
   check "清單列 $n" "grep -qx \"\$(md5_of \"\$P/$n\")  $n\" \"\$M\""
 done
 check "清單列 .collab-kit-version" "grep -q '  \\.collab-kit-version\$' \"\$M\""
 check "清單不列專案擁有的檔（STATE.md、QUESTIONS.md、CLAUDE.md、docs/project-rules.md）" "! grep -qE '  (STATE\\.md|QUESTIONS\\.md|CLAUDE\\.md|docs/project-rules\\.md)\$' \"\$M\""
 check "清單不列自己" "! grep -q 'collab-kit-manifest' \"\$M\""
 SCRIPTS="$KIT/skills/collab-kit-init/scripts"
-EXPECT_VER="$(cat "$RULES_SRC" "$ASSETS"/procedures/*.md "$ASSETS"/hooks/collab_hook.py "$ASSETS"/hooks/collab_adapters.py \
-  "$ASSETS"/hooks/doc_check.py "$ASSETS"/hooks/pre-commit "$SCRIPTS/install.sh" "$SCRIPTS/merge_hooks.py" "$SCRIPTS/plan.py" \
+EXPECT_VER="$(cat "$RULES_SRC" "$ASSETS"/procedures/*.md "$ASSETS"/agents/*.md "$ASSETS"/hooks/*.py \
+  "$ASSETS"/hooks/pre-commit "$ASSETS"/hooks/pre-push "$SCRIPTS/install.sh" "$SCRIPTS/merge_hooks.py" "$SCRIPTS/plan.py" \
   "$ASSETS"/quota-notice/.claude-plugin/plugin.json "$ASSETS"/quota-notice/.gitignore "$ASSETS"/quota-notice/hooks/hooks.json \
   "$ASSETS"/quota-notice/hooks/register.ts "$ASSETS"/quota-notice/types/index.d.ts | tr -d '\r' | md5sum | cut -c1-12)"
 check "版本戳不含清單（只算規則、程序、hook 資產、install.sh、merge_hooks.py、plan.py）" "grep -qx \"\$EXPECT_VER\" \"\$P/.collab-kit-version\""
@@ -445,7 +445,7 @@ while IFS= read -r f; do
       # 開代理的把關規則要寫明模型級別，所以這幾檔可以出現 sonnet。
       pat='chatgpt' ;;
     # 規則檔、冷審查與模型選型表寫明用哪一級模型，可以出現 sonnet；仍禁止 codex。
-    skills/collab-kit-init/assets/procedures/model-selection.md|skills/collab-kit-init/assets/agents-rules.md|skills/collab-kit-init/assets/cold-review.md)
+    skills/collab-kit-init/assets/agents/*.md|skills/collab-kit-init/assets/procedures/model-selection.md|skills/collab-kit-init/assets/agents-rules.md|skills/collab-kit-init/assets/cold-review.md)
       pat='chatgpt|codex' ;;
     *) pat='chatgpt|codex|sonnet' ;;
   esac
@@ -454,9 +454,11 @@ done <<< "$REPO_FILES"
 check "整個 repo 不提 chatgpt；sonnet 只允許出現在模型分工與 hook 相關檔；codex 只允許出現在 hook 相關檔（命中請見括號）（命中:${ext:- 無}）" "[ -z \"\$ext\" ]"
 priv="$(grep -il 'HANDOFF' "$KIT/README.md" 2>/dev/null)"
 check "README 不提已刪的 HANDOFF" "[ -z \"\$priv\" ]"
-plat="$(grep -rilE --exclude-dir=quota-notice --exclude-dir=__pycache__ --exclude=collab_hook.py 'AskUserQuestion|subagent' "$ASSETS" "$KIT/skills/collab-kit-init/SKILL.md" 2>/dev/null | tr '\n' ' ')"
-check "assets（hook 主程式除外，它要認得各平台的工具名稱）與 SKILL.md 不含單一平台專有詞（命中:${plat:- 無}）" "[ -z \"\$plat\" ]"
-check "規則檔第一行就是先讀 STATE.md" "[ \"\$(head -n 1 \"\$RULES_SRC\")\" = '開工第一件事：先讀 \`STATE.md\`。' ]"
+plat="$(grep -rilE --exclude-dir=quota-notice --exclude-dir=__pycache__ --exclude-dir=agents --exclude='agent_*.py' --exclude=collab_hook.py 'AskUserQuestion|subagent' "$ASSETS" "$KIT/skills/collab-kit-init/SKILL.md" 2>/dev/null | tr '\n' ' ')"
+check "assets（hook 主程式與各家專屬檔除外）與 SKILL.md 不含單一平台專有詞（命中:${plat:- 無}）" "[ -z \"\$plat\" ]"
+check "規則檔開頭就是先讀 STATE.md" "head -n 3 \"\$RULES_SRC\" | grep -q '^1\. 讀 \`STATE.md\`。'"
+named="$(cd "$ASSETS" && grep -liE 'claude|codex|gemini|antigravity|gpt|haiku|sonnet|opus|fable|ultracode' agents-rules.md cold-review.md STATE.md procedures/*.md agents/generic.md 2>/dev/null | tr '\n' ' ')"
+check "共用文件不寫任何一家工具或模型的名字，各家的內容放 agents/（命中:${named:- 無}）" "[ -z \"\$named\" ]"
 # 文字契約：規則與程序裡會改變 agent 行為的條文。一列一條：has（要出現）／lacks（不得出現）、檔案代號、
 # grep -E 模式、說明。檔案代號：RULES＝規則全文、SKILL、README、ASSETS（整個資產目錄，遞迴），其餘是 assets/ 底下的路徑。
 contract_target() {
@@ -518,7 +520,7 @@ contract has   procedures/close-round.md  '必要驗證已通過，證據對應�
 contract has   procedures/close-round.md  '沒有尚未處理的阻擋意見'            "push 前沒有未處理阻擋意見"
 contract has   procedures/close-round.md  '即將推送的所有程式碼 commit 均須有對應冷審查證據；先前未審查的 commit 納入本次審查'  "即將推送的程式 commit 都有冷審查證據，未審 commit 納入本次"
 contract has   SKILL  '保留專案自行設定的審查工具、額度與授權，不整份覆寫'    "升級提示保留專案冷審查規則及授權"
-contract has   RULES  '有跑冷審查時，照 `docs/cold-review.md`〈收尾〉'        "規則檔回報委由冷審查收尾規則定義"
+contract has   RULES  '有跑冷審查照 `docs/cold-review.md`〈收尾〉，沒有就寫「未經獨立審查」'        "規則檔回報委由冷審查收尾規則定義"
 contract has   STATE.md  '資料遺失、誤推送或誤對外發送'                       "STATE.md 停損訊號含資料遺失／誤推送／誤對外發送"
 contract has   RULES  '<檔名>\.proposed\.md'                                  "規則檔：還沒同意時改寫成 .proposed.md 並開題"
 contract has   RULES  '不為這件事停下來等 user'                               "規則檔：要改受保護檔時不在任務中途停下來等"

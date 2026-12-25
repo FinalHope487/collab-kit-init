@@ -1,0 +1,9 @@
+#!/bin/sh
+# collab-kit-init pre-push：推 main、force push 前要 user 同意。由 install.sh 安裝（預設安裝，--no-hooks 不裝）；檔頭這行是辨識用標記，請勿刪除。
+root="$(git rev-parse --show-toplevel)" || exit 1
+f="$root/tools/hooks/git_guard.py"
+if [ ! -f "$f" ]; then
+  echo "collab pre-push：找不到 $f，略過檢查" >&2
+  exit 0
+fi
+exec python3 "$f" push "$@"

@@ -25,7 +25,6 @@ HOOKS = os.path.join(SKILL, "assets", "hooks")
 CORE = os.path.join(HOOKS, "collab_hook.py")
 MERGE = os.path.join(SKILL, "scripts", "merge_hooks.py")
 INSTALL = os.path.join(SKILL, "scripts", "install.sh")
-DOC_CHECK = os.path.join(HOOKS, "doc_check.py")
 
 
 def git_shell(name):
@@ -63,6 +62,11 @@ def new_repo():
     git(d, "init", "-q", "-b", "main")
     git(d, "-c", "user.email=a@b", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init")
     return d
+
+
+def copy_hooks(repo):
+    """腳本互相 import，所以整組複製到專案裡。"""
+    shutil.copytree(HOOKS, os.path.join(repo, "tools", "hooks"), ignore=shutil.ignore_patterns("__pycache__"))
 
 
 def hook(agent, payload, *extra):
@@ -900,14 +904,14 @@ class AgentGate(unittest.TestCase):
 
     def test_expensive_agents_need_consent_quoted_from_the_user(self):
         key = self.say("ultracode 幫我全面檢查")
-        cases = [("Workflow", {"script": "agent('x', {model: 'opus'})"}, "workflow"), ("Agent", {"model": "opus"}, "opus"),
-                 ("Agent", {"subagent_type": "fork", "model": "haiku"}, "fork"), ("Task", {"model": "fable"}, "other")]
+        cases = [("Workflow", {"script": "agent('x', {model: 'opus'})"}, "workflow"), ("Agent", {"model": "opus"}, "high"),
+                 ("Agent", {"subagent_type": "fork", "model": "haiku"}, "fork"), ("Task", {"model": "fable"}, "high"), ("Task", {"model": "made-up"}, "other")]
         for tool, tool_input, what in cases:
             self.assertIn("allow " + what, self.open(tool, **tool_input))
             self.assertEqual(self.allow(key, what, 1, "可以開"), 1)
             self.assertEqual(self.allow(key, what, 1, "ultracode"), 1)
         self.say("可以，開 2 個 opus 就好")
-        self.assertEqual(self.allow(key, "opus", 2, "開 2 個 opus"), 0)
+        self.assertEqual(self.allow(key, "high", 2, "開 2 個 opus"), 0)
         self.assertIsNone(self.open(model="opus"))
         self.assertIsNone(self.open(model="claude-opus-5-6"))
         self.assertIsNotNone(self.open(model="opus"))
@@ -924,20 +928,20 @@ class AgentGate(unittest.TestCase):
 
     def test_one_consent_is_registered_once_and_ends_with_the_next_message(self):
         key = self.say("可以，開 2 個 opus")
-        self.assertEqual(self.allow(key, "opus", 2, "開 2 個 opus"), 0)
-        self.assertEqual(self.allow(key, "opus", 2, "開 2 個 opus"), 1)
-        self.assertEqual(self.allow(key, "opus", 1, "可以"), 1)
+        self.assertEqual(self.allow(key, "high", 2, "開 2 個 opus"), 0)
+        self.assertEqual(self.allow(key, "high", 2, "開 2 個 opus"), 1)
+        self.assertEqual(self.allow(key, "high", 1, "可以"), 1)
         self.assertIsNone(self.open(model="opus"))
         self.say("算了，不要開任何代理")
         self.assertIsNotNone(self.open(model="opus"))
 
     def test_a_new_answer_can_be_registered_but_the_old_quote_cannot(self):
         key = self.say("好，開 1 個 opus")
-        self.assertEqual(self.allow(key, "opus", 1, "開 1 個 opus"), 0)
+        self.assertEqual(self.allow(key, "high", 1, "開 1 個 opus"), 0)
         self.assertIsNone(self.open(model="opus"))
         self.send("PostToolUse", tool_name="AskUserQuestion", tool_input={}, tool_response={"answers": {"再開嗎？": "再開 1 個"}})
-        self.assertEqual(self.allow(key, "opus", 1, "開 1 個 opus"), 1)
-        self.assertEqual(self.allow(key, "opus", 1, "再開 1 個"), 0)
+        self.assertEqual(self.allow(key, "high", 1, "開 1 個 opus"), 1)
+        self.assertEqual(self.allow(key, "high", 1, "再開 1 個"), 0)
         self.assertIsNone(self.open(model="opus"))
 
     def test_fragments_are_not_a_quote(self):
@@ -947,7 +951,7 @@ class AgentGate(unittest.TestCase):
 
     def test_agreed_sonnets_count_towards_the_free_ones(self):
         key = self.say("開 5 個 sonnet")
-        self.assertEqual(self.allow(key, "sonnet", 5, "開 5 個 sonnet"), 0)
+        self.assertEqual(self.allow(key, "mid", 5, "開 5 個 sonnet"), 0)
         self.assertEqual([self.open(model="sonnet") is None for _ in range(6)], [True] * 5 + [False])
 
     def test_only_the_latest_message_is_kept(self):
@@ -986,7 +990,8 @@ class AgentGate(unittest.TestCase):
             self.assertEqual(push(trick), "ask", trick)
         key = self.say("這次也推到 main")
         self.assertEqual(self.allow(key, "push", 1, "這次也推到 main"), 0)
-        self.assertEqual(push("git push --force origin main"), "ask")
+        for forced in ("--force", "--force-w", "--mirr", "--force-with-lease=main"):
+            self.assertEqual(push("git push %s origin main" % forced), "ask", forced)
         self.assertIsNone(push("git push origin main", "codex"))
         self.say("下一件事")
         self.assertEqual(push("git push origin main", "codex"), "deny")
@@ -994,7 +999,7 @@ class AgentGate(unittest.TestCase):
     def test_workflow_without_a_model_is_returned_even_with_consent(self):
         key = self.say("可以，開 1 個 workflow")
         self.assertEqual(self.allow(key, "workflow", 1, "開 1 個 workflow"), 0)
-        self.assertIn("有 1 個 agent() 沒寫 model", self.open("Workflow", script="agent('a', {model: 'haiku'}); agent('b')"))
+        self.assertIn("有 1 個代理沒寫 model", self.open("Workflow", script="agent('a', {model: 'haiku'}); agent('b')"))
         path = os.path.join(self.repo, "flow.js")
         with open(path, "w", encoding="utf-8") as handle:
             handle.write("agent('b', {label: 'x'})")
@@ -1021,17 +1026,17 @@ class AgentGate(unittest.TestCase):
         ]
         sys.path.insert(0, os.path.dirname(CORE))
         self.addCleanup(sys.path.remove, os.path.dirname(CORE))
-        import collab_adapters
+        import agent_claude
         for script, wanted in cases:
-            self.assertEqual(collab_adapters.workflow_models(script), wanted, script)
+            self.assertEqual(agent_claude.workflow_models(script), wanted, script)
 
     def test_a_few_sonnets_are_free_but_many_need_consent(self):
         key = self.say("x")
         self.assertEqual([self.open(model="sonnet") is None for _ in range(4)], [True, True, True, False])
-        self.assertIn("allow sonnet", self.open(model="sonnet"))
+        self.assertIn("allow mid", self.open(model="sonnet"))
         self.assertIsNone(self.open(model="haiku"))
         self.say("可以，再開 1 個 sonnet")
-        self.assertEqual(self.allow(key, "sonnet", 1, "再開 1 個 sonnet"), 0)
+        self.assertEqual(self.allow(key, "mid", 1, "再開 1 個 sonnet"), 0)
         self.assertEqual([self.open(model="sonnet") is None for _ in range(4)], [True, True, True, False])
 
     def test_parallel_sonnets_never_pass_the_limit(self):
@@ -1065,7 +1070,7 @@ class AgentGate(unittest.TestCase):
     def test_sonnets_that_may_run_many_times_are_found(self):
         sys.path.insert(0, os.path.dirname(CORE))
         self.addCleanup(sys.path.remove, os.path.dirname(CORE))
-        import collab_adapters
+        import agent_claude
         a = "agent('看 for 迴圈', {model: 'sonnet'})"
         once = [a, "const r = await %s; return r", "const g = (x) => x.text\nconst r = await %s", "const g = xs.map(x => x.id)\nconst r = await %s",
                 "await parallel([() => %s, () => agent('y', {model: 'haiku'})])", "(await parallel([async () => %s])).filter(Boolean)",
@@ -1083,11 +1088,11 @@ class AgentGate(unittest.TestCase):
         for wanted, scripts in ((False, once), (True, many)):
             for script in scripts:
                 script = script.replace("%s", a)
-                self.assertEqual(collab_adapters.workflow_repeats(script, "sonnet"), wanted, script)
-        self.assertTrue(collab_adapters.workflow_repeats("xs.map(x => agent(x, {model: 'claude-Sonnet-5-6'}))", "sonnet"))
+                self.assertEqual(agent_claude.workflow_repeats(script, "sonnet"), wanted, script)
+        self.assertTrue(agent_claude.workflow_repeats("xs.map(x => agent(x, {model: 'claude-Sonnet-5-6'}))", "sonnet"))
         started = time.time()
         for huge in ("agent(\n" * 5000, "((((" * 5000 + a, ")]}" * 100 + a, "agent('沒關的", "", ("await " + a + "\n") * 4000, "x = [" + (a + ",\n") * 4000 + "]", "a + " * 9000 + a):
-            collab_adapters.workflow_repeats(huge, "sonnet")
+            agent_claude.workflow_repeats(huge, "sonnet")
         self.assertLess(time.time() - started, 8, "hook 逾時就等於沒檢查")
 
 
@@ -1563,21 +1568,18 @@ class Merge(unittest.TestCase):
             missing = run(["sh", "-c", cmd], stdin=json.dumps(bash_payload(repo, "ls")), cwd=repo, env=env)
             self.assertEqual(missing.returncode, 1, agent)
             self.assertIn("找不到", missing.stderr)
-            os.makedirs(os.path.join(repo, "tools", "hooks"), exist_ok=True)
-            for name in ("collab_hook.py", "collab_adapters.py"):
-                shutil.copy(os.path.join(HOOKS, name), os.path.join(repo, "tools", "hooks", name))
+            copy_hooks(repo)
             ok = run(["sh", "-c", cmd], stdin=json.dumps(bash_payload(repo, "git push origin main")), cwd=repo, env=env)
             self.assertEqual(ok.returncode, 0, (agent, ok.stderr))
             self.assertIsNotNone(decision(ok)[1], agent)
             shutil.rmtree(os.path.join(repo, "tools"))
 
 
-class DocCheck(unittest.TestCase):
+class DocCheckBase(unittest.TestCase):
     def setUp(self):
         self.repo = new_repo()
         self.addCleanup(shutil.rmtree, self.repo, True)
-        os.makedirs(os.path.join(self.repo, "tools", "hooks"))
-        shutil.copy(DOC_CHECK, os.path.join(self.repo, "tools", "hooks", "doc_check.py"))
+        copy_hooks(self.repo)
 
     def write(self, name, text):
         path = os.path.join(self.repo, name)
@@ -1589,6 +1591,8 @@ class DocCheck(unittest.TestCase):
     def check(self):
         return run(["python3", os.path.join(self.repo, "tools", "hooks", "doc_check.py")], cwd=self.repo)
 
+
+class DocCheck(DocCheckBase):
     def test_clean_commit_passes(self):
         self.write("AGENTS.md", "規則\n")
         self.write("STATE.md", "見 `AGENTS.md`\n")
@@ -1600,8 +1604,7 @@ class DocCheck(unittest.TestCase):
         repo = tempfile.mkdtemp(prefix="collab 高中課程 ")
         self.addCleanup(shutil.rmtree, repo, True)
         git(repo, "init", "-q", "-b", "main")
-        os.makedirs(os.path.join(repo, "tools", "hooks"))
-        shutil.copy(DOC_CHECK, os.path.join(repo, "tools", "hooks", "doc_check.py"))
+        copy_hooks(repo)
         for name, text in (("AGENTS.md", "規則\n"), ("STATE.md", "狀態\n"), ("CLAUDE.md", "@AGENTS.md\n@STATE.md\n")):
             with open(os.path.join(repo, name), "w", encoding="utf-8") as f:
                 f.write(text)
@@ -1709,6 +1712,170 @@ class DocCheck(unittest.TestCase):
         self.assertIn("collab pre-commit", done.stderr)
 
 
+class NewToolEntry(DocCheckBase):
+    def test_new_tool_without_an_entry_only_warns(self):
+        self.write("STATE.md", "# 狀態\n")
+        self.write("tools/convert.py", "x = 1\n")
+        self.write("test_convert.py", "x = 1\n")
+        self.write("src/app.py", "x = 1\n")
+        done = self.check()
+        self.assertEqual(done.returncode, 0, done.stderr)
+        said = done.stdout + done.stderr
+        self.assertIn("新增的 tools/convert.py 沒有寫進 STATE.md", said)
+        self.assertNotIn("test_convert.py", said)
+        self.assertNotIn("src/app.py", said)
+        self.write("STATE.md", "| `tools/convert.py` | 轉檔 |\n")
+        done = self.check()
+        self.assertNotIn("沒有寫進", done.stdout + done.stderr)
+
+
+class EveryTool(unittest.TestCase):
+    """每家工具單獨都能運作，同一套標準；沒有 hook 的工具用一般指令。輸入格式照官方文件，沒有實機驗證。"""
+
+    def setUp(self):
+        self.repo = new_repo()
+        self.addCleanup(shutil.rmtree, self.repo, True)
+        copy_hooks(self.repo)
+        with open(os.path.join(self.repo, "a.txt"), "w") as f:
+            f.write("1")
+        git(self.repo, "add", ".")
+        git(self.repo, "commit", "-qm", "x")
+
+    def codex(self, **values):
+        done = hook("codex", {"hook_event_name": "PreToolUse", "cwd": self.repo, "session_id": "s", "tool_name": "collaboration.spawn_agent", "tool_input": values})
+        return json.loads(done.stdout)["hookSpecificOutput"]["permissionDecisionReason"] if done.stdout else None
+
+    def agy(self, model, count, name="invoke_subagent", **args):
+        args = args or {"Subagents": [{}] * count}
+        done = hook("agy", {"hookEventName": "PreToolUse", "conversationId": "s", "cwd": self.repo, "modelName": model, "toolCall": {"name": name, "args": args}})
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return json.loads(done.stdout) if done.stdout.strip() else {}
+
+    def test_codex_follows_the_same_tiers(self):
+        self.assertIsNone(self.codex(model="gpt-luna", message="x"))
+        self.assertEqual([self.codex(model="gpt-sol") is None for _ in range(4)], [True, True, True, False])
+        self.assertIn("allow high", self.codex(model="gpt-astra"))
+        self.assertIn("明填 model", self.codex(message="x"))
+
+    def test_agy_counts_subagents_by_the_main_model(self):
+        self.assertNotIn("reason", self.agy("Gemini Flash-Lite", 9))
+        self.assertNotIn("reason", self.agy("Gemini Hydrogen", 3))
+        self.assertIn("reason", self.agy("Gemini Hydrogen", 1))
+        self.assertIn("reason", self.agy("Gemini Carbon", 1))
+
+    def test_agy_asks_before_reading_secrets(self):
+        self.assertEqual(self.agy("Gemini Hydrogen", 0, "read_file", Path=os.path.join(self.repo, ".env"))["decision"], "force_ask")
+        self.assertNotIn("reason", self.agy("Gemini Hydrogen", 0, "read_file", Path=os.path.join(self.repo, "a.txt")))
+
+    def test_start_and_finish_without_hooks(self):
+        tool = os.path.join(self.repo, "tools", "hooks", "collab_hook.py")
+        start = run(["python3", tool, "--start"], cwd=self.repo)
+        self.assertEqual(start.returncode, 0, start.stderr)
+        code = re.search(r"開工代碼：([0-9a-f]{8})", start.stdout).group(1)
+        self.assertIn("可以回報", run(["python3", tool, "--finish", code], cwd=self.repo).stdout)
+        with open(os.path.join(self.repo, "a.txt"), "w") as f:
+            f.write("2")
+        self.assertIn("a.txt", run(["python3", tool, "--finish", code], cwd=self.repo).stdout)
+        os.makedirs(os.path.join(self.repo, "data"))
+        with open(os.path.join(self.repo, ".git", "info", "exclude"), "a") as f:
+            f.write("data/\n")
+        store = os.path.join(self.repo, "data", "notes.json")
+        for text, expect in (("[1]", False), ("[1, 2]", True)):
+            with open(store, "w") as f:
+                f.write(text)
+            if not expect:
+                code = re.search(r"開工代碼：([0-9a-f]{8})", run(["python3", tool, "--start"], cwd=self.repo).stdout).group(1)
+            self.assertEqual("data/notes.json（開始時" in run(["python3", tool, "--finish", code], cwd=self.repo).stdout, expect)
+        self.assertNotEqual(run(["python3", tool, "--finish", "00000000"], cwd=self.repo).returncode, 0)
+
+
+class GitGuard(unittest.TestCase):
+    """不靠任何 agent 的 hook：git 自己擋推 main、force push 與金鑰。"""
+
+    def setUp(self):
+        self.repo = new_repo()
+        self.addCleanup(shutil.rmtree, self.repo, True)
+        copy_hooks(self.repo)
+        self.base = self.commit("a.txt", "1")
+        self.head = self.commit("a.txt", "2")
+
+    def commit(self, name, text):
+        with open(os.path.join(self.repo, name), "w", encoding="utf-8") as f:
+            f.write(text)
+        git(self.repo, "add", name)
+        git(self.repo, "commit", "-qm", "x")
+        return run(["git", "rev-parse", "HEAD"], cwd=self.repo).stdout.strip()
+
+    def guard(self, mode, stdin="", said=None):
+        env = dict(os.environ)
+        env.pop("COLLAB_USER_OK", None)
+        if said:
+            env["COLLAB_USER_OK"] = said
+        return run(["python3", os.path.join(self.repo, "tools", "hooks", "git_guard.py"), mode], stdin=stdin, cwd=self.repo, env=env)
+
+    def push(self, branch, remote, local=None, said=None):
+        return self.guard("push", "refs/heads/x %s refs/heads/%s %s\n" % (local or self.head, branch, remote), said)
+
+    def test_main_force_and_delete_need_consent_but_branches_do_not(self):
+        zero = "0" * 40
+        self.assertEqual(self.push("feat/a", zero).returncode, 0)
+        self.assertEqual(self.push("feat/a", self.base).returncode, 0)
+        for branch, remote, local, reason in (("main", self.base, None, "推到 main"), ("feat/a", self.head, self.base, "force push"),
+                                              ("main", self.base, zero, "刪除遠端的 main"), ("feat/a", "1" * 40, None, "force push")):
+            done = self.push(branch, remote, local)
+            self.assertEqual(done.returncode, 1, reason)
+            self.assertIn(reason, done.stderr)
+
+    def test_quoted_consent_passes_and_is_logged(self):
+        self.assertEqual(self.push("main", self.base, said="好，推 main").returncode, 0)
+        with open(os.path.join(self.repo, ".git", "collab-user-ok.log"), encoding="utf-8") as f:
+            self.assertIn("好，推 main", f.read())
+
+    def test_hook_pass_is_used_once(self):
+        with open(os.path.join(self.repo, ".git", "collab-push-pass"), "w") as f:
+            f.write("main\n")
+        self.assertEqual(self.push("main", self.base).returncode, 0)
+        self.assertEqual(self.push("main", self.base).returncode, 1)
+
+    def test_hook_pass_for_main_does_not_cover_force(self):
+        with open(os.path.join(self.repo, ".git", "collab-push-pass"), "w") as f:
+            f.write("main\n")
+        self.assertEqual(self.push("main", self.head, self.base).returncode, 1)
+
+    def test_odd_input_is_blocked_not_skipped(self):
+        line = "HEAD@{1 day ago} %s refs/heads/main %s\n" % (self.head, self.base)
+        self.assertIn("推到 main", self.guard("push", line).stderr)
+        self.assertEqual(self.guard("push", "refs/heads/x\n").returncode, 1)
+
+    def test_key_in_utf16_file_is_found(self):
+        with open(os.path.join(self.repo, "key.txt"), "w", encoding="utf-16") as f:
+            f.write("sk-" + "a1B2" * 12)
+        git(self.repo, "add", "key.txt")
+        self.assertIn("key.txt", self.guard("commit").stderr)
+
+    def test_allow_push_main_does_not_allow_force(self):
+        with open(os.path.join(self.repo, ".collab-kit-manifest"), "w", encoding="utf-8") as f:
+            f.write("# option: hooks=1 allow-push-main=1\n")
+        self.assertEqual(self.push("main", self.base).returncode, 0)
+        self.assertEqual(self.push("main", self.head, self.base).returncode, 1)
+
+    def test_secrets_are_blocked_without_printing_them(self):
+        key = "sk-" + "a1B2" * 12
+        for name, text in ((".env", "A=1"), ("app.py", "KEY = '%s'" % key)):
+            with open(os.path.join(self.repo, name), "w", encoding="utf-8") as f:
+                f.write(text)
+            git(self.repo, "add", "-f", name)
+            done = self.guard("commit")
+            self.assertEqual(done.returncode, 1, name)
+            self.assertIn(name, done.stderr)
+            self.assertNotIn(key, done.stderr)
+            git(self.repo, "rm", "-q", "--cached", name)
+        with open(os.path.join(self.repo, ".env.example"), "w", encoding="utf-8") as f:
+            f.write("KEY=")
+        git(self.repo, "add", "-f", ".env.example")
+        self.assertEqual(self.guard("commit").returncode, 0)
+
+
 class InstallWithHooks(unittest.TestCase):
     def setUp(self):
         self.repo = new_repo()
@@ -1744,7 +1911,7 @@ class InstallWithHooks(unittest.TestCase):
         report = done.stdout.split("== 安裝的 hook", 1)[1]
         for line in (".claude/settings.json（claude）", ".codex/hooks.json（codex）",
                      "PreToolUse（matcher: ^(?:Bash|PowerShell|Agent|Task|Workflow|Edit|Write|MultiEdit|Read|mcp__.*(?:browser|playwright|devtools|cua_repl).*)$）",
-                     "PreToolUse（matcher: ^(?:Bash|PowerShell|apply_patch|mcp__.*(?:browser|playwright|devtools|cua_repl).*)$）",
+                     "PreToolUse（matcher: ^(?:Bash|PowerShell|apply_patch|(?:.*[._])?spawn_agent|mcp__.*(?:browser|playwright|devtools|cua_repl).*)$）",
                      "SessionStart（matcher: startup|resume|clear|compact）", "git pre-commit"):
             self.assertIn(line, report)
         self.assertNotIn("Stop（matcher", report)  # Stop 不限工具，不印 matcher
@@ -1757,11 +1924,12 @@ class InstallWithHooks(unittest.TestCase):
         finally:
             sys.path.pop(0)
         for agent in ("claude", "codex"):
-            self.assertLessEqual(set(merge_hooks.desired(agent, False)), set(merge_hooks.PURPOSE), agent)
+            self.assertLessEqual(set(merge_hooks.adapters.load(agent).hooks(False)), set(merge_hooks.PURPOSE), agent)
             done = run([sys.executable, MERGE, "--agent", agent, "--describe"])
             self.assertEqual(done.returncode, 0, done.stderr)
             rows = [r.split("\t") for r in done.stdout.splitlines() if r.strip()]
-            self.assertEqual(len(rows), sum(len(g) for g in merge_hooks.desired(agent, False).values()), agent)
+            self.assertEqual(rows.pop()[0], "-")  # 最後一行是裝完還要做的事
+            self.assertEqual(len(rows), sum(len(g) for g in merge_hooks.adapters.load(agent).hooks(False).values()), agent)
             self.assertTrue(all(len(r) == 3 and all(r) for r in rows), rows)
 
     def test_with_hooks_installs_everything_and_is_idempotent(self):
@@ -1950,7 +2118,7 @@ class BrowserGuard(unittest.TestCase):
 
     def reaches_hook(self, agent, name):
         import re
-        [group] = self.merge.desired(agent, False)["PreToolUse"]
+        [group] = self.merge.adapters.load(agent).hooks(False)["PreToolUse"]
         return re.search(group["matcher"], name) is not None
 
     def run_hook(self, agent, name, tool_input):

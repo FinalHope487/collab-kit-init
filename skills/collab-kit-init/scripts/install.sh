@@ -143,6 +143,14 @@ DOC=""; [ "$LAYOUT" = docs ] && DOC="docs/"
 if [ "$WITH_HOOKS" -eq 0 ] && [ "$ALLOW_PUSH_MAIN" -eq 1 ]; then
   ALLOW_PUSH_MAIN=0; ALLOW_FROM="不裝 hook 時不適用"  # 只會是沿用上次的值：本次同時指定兩者在上面已擋下
 fi
+# kit 擁有的 hook 腳本與各家設定檔：看 assets/hooks/ 有哪些檔，不在這裡列名字
+HOOK_FILES=""
+for hf in "$ASSETS"/hooks/*.py; do HOOK_FILES="$HOOK_FILES tools/hooks/$(basename "$hf")"; done
+HOOK_SPECS="$(python3 "$MERGE_HOOKS" --list 2>/dev/null | tr -d '\r' || true)"
+HOOK_CONFIGS=""; HOOK_DIRS="tools/hooks"
+for spec in $HOOK_SPECS; do HOOK_CONFIGS="$HOOK_CONFIGS ${spec%%:*}"; HOOK_DIRS="$HOOK_DIRS $(dirname "${spec%%:*}")"; done
+KIT_DOCS=""  # kit 擁有、每次整份覆寫的說明檔
+for p in "$ASSETS"/procedures/*.md "$ASSETS"/agents/*.md; do KIT_DOCS="$KIT_DOCS docs/$(basename "$(dirname "$p")")/$(basename "$p")"; done
 QUOTA_NAMES=".claude-plugin/plugin.json .gitignore hooks/hooks.json hooks/register.ts types/index.d.ts"
 QUOTA_DIR=".claude/skills/quota-notice"
 QUOTA_FILES=""
@@ -162,7 +170,7 @@ if [ -n "$OLD_LAYOUT" ] && [ "$OLD_LAYOUT" != "$LAYOUT" ]; then
 elif [ "$LAYOUT" = docs ] && [ -n "$ROOT_DOCS_FOUND" ]; then
   problem "--layout docs，但根目錄已有 $ROOT_DOCS_FOUND：腳本不搬既有檔，會變成兩份。舊專案請用 --layout root"
 fi
-for d in docs docs/plans docs/procedures ${DOC}ROADMAP tools; do
+for d in docs docs/plans docs/procedures docs/agents ${DOC}ROADMAP tools; do
   if { [ -e "$PROJECT/$d" ] && [ ! -d "$PROJECT/$d" ]; } || { [ -L "$PROJECT/$d" ] && [ ! -e "$PROJECT/$d" ]; }; then
     problem "$d 不是目錄（或是斷掉的 symlink）：無法在底下建檔"
   fi
@@ -172,7 +180,7 @@ if [ "$WITH_JS_LINT" -eq 1 ]; then
   PREFLIGHT_FILES="$PREFLIGHT_FILES tools/lint-indexed-call.mjs"
   [ -f "$ASSETS/lint-indexed-call.mjs" ] || problem "--with-js-lint 缺少 lint-indexed-call.mjs"
 fi
-for pf in "$ASSETS"/procedures/*.md; do PREFLIGHT_FILES="$PREFLIGHT_FILES docs/procedures/$(basename "$pf")"; done
+PREFLIGHT_FILES="$PREFLIGHT_FILES$KIT_DOCS"
 if [ "$WITH_DESIGN" -eq 1 ]; then
   PREFLIGHT_FILES="$PREFLIGHT_FILES ${DOC}DESIGN.md docs/uiux-exploration.md docs/uiux-resources.md"
   for df in DESIGN.md uiux-exploration.md uiux-resources.md; do
@@ -207,7 +215,7 @@ for f in $PREFLIGHT_FILES; do check_parent_chain "$f"; done
 # 整份覆寫的檔（程序檔、版本戳）若是指向既有檔的 symlink，覆寫會改到連結的另一端。斷掉的 symlink 上面已報過。
 for f in $PREFLIGHT_FILES; do
   case "$f" in
-    docs/procedures/*|.collab-kit-version|.collab-kit-manifest)
+    docs/procedures/*|docs/agents/*|.collab-kit-version|.collab-kit-manifest)
       if [ -L "$PROJECT/$f" ] && [ -e "$PROJECT/$f" ]; then
         problem "$f 是 symlink（→ $(readlink "$PROJECT/$f")）：整份覆寫會改到連結的另一端"
       fi ;;
@@ -250,7 +258,7 @@ if [ -n "$BACKUP_DIR" ]; then
   fi
   # 目錄已存在時，底下會寫的位置也不能是連結或型別不對的東西（否則寫穿到專案外，或安裝寫到一半才失敗）
   if [ "$bk_bad" -eq 0 ] && [ -z "$bk_rest" ]; then
-    for sub in .claude .codex git-hooks; do
+    for sub in $HOOK_DIRS git-hooks; do
       if [ -L "$BACKUP_DIR/$sub" ]; then problem "備份目錄裡的 $sub 是 symlink（→ $(readlink "$BACKUP_DIR/$sub")）：備份會寫到連結的另一端"
       elif [ -e "$BACKUP_DIR/$sub" ] && [ ! -d "$BACKUP_DIR/$sub" ]; then problem "備份目錄裡的 $sub 存在但不是目錄：無法在底下放備份"; fi
     done
@@ -268,20 +276,22 @@ fi
 if [ "$WITH_HOOKS" -eq 1 ]; then
   if ! command -v python3 >/dev/null 2>&1 || ! python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 7) else 1)' 2>/dev/null; then
     problem "安裝 hook 需要 python3（3.7 以上）：用來合併設定檔與執行 hook。不裝 hook 請加 --no-hooks"
+  elif [ -z "$HOOK_SPECS" ]; then
+    problem "讀不到各家工具的 hook 設定清單：$(python3 "$MERGE_HOOKS" --list 2>&1 | tail -n 1)"
   fi
-  for d in .claude .codex tools/hooks; do
+  for d in $HOOK_DIRS; do
     if { [ -e "$PROJECT/$d" ] && [ ! -d "$PROJECT/$d" ]; } || { [ -L "$PROJECT/$d" ] && [ ! -e "$PROJECT/$d" ]; }; then
       problem "$d 不是目錄（或是斷掉的 symlink）：無法在底下建檔"
     fi
   done
-  for f in tools/hooks/collab_hook.py tools/hooks/collab_adapters.py tools/hooks/doc_check.py .claude/settings.json .codex/hooks.json; do
+  for f in $HOOK_FILES $HOOK_CONFIGS; do
     if [ -L "$PROJECT/$f" ]; then problem "$f 是 symlink：腳本不寫入設定檔或 hook 腳本的連結"
     elif [ -e "$PROJECT/$f" ] && [ ! -f "$PROJECT/$f" ]; then problem "$f 存在但不是一般檔案"; fi
     check_parent_chain "$f"
   done
   GIT_TOP="$(git -C "$PROJECT" rev-parse --show-toplevel 2>/dev/null || true)"
   if [ -z "$GIT_TOP" ]; then
-    problem "安裝 hook 需要 git 專案：Codex 的 hook 與 pre-commit 都以 git 根目錄定位腳本（先 git init，或加 --no-hooks 不裝 hook）"
+    problem "安裝 hook 需要 git 專案：hook 與 pre-commit 都以 git 根目錄定位腳本（先 git init，或加 --no-hooks 不裝 hook）"
   elif [ "$(cd "$GIT_TOP" && pwd -P)" != "$(cd "$PROJECT" && pwd -P)" ]; then
     problem "--project 不是 git 專案的頂層目錄（頂層是 $GIT_TOP）：hook 以 git 根目錄找腳本，裝在子目錄會全部失效。請對頂層目錄安裝，或加 --no-hooks 不裝 hook"
   else
@@ -292,7 +302,7 @@ if [ "$WITH_HOOKS" -eq 1 ]; then
     fi
   fi
   if [ -z "$PROBLEMS" ]; then
-    for spec in ".claude/settings.json:claude" ".codex/hooks.json:codex"; do
+    for spec in $HOOK_SPECS; do
       if ! out="$(python3 "$MERGE_HOOKS" --target "$PROJECT/${spec%%:*}" --agent "${spec##*:}" --check 2>&1)"; then
         problem "$out"
       fi
@@ -300,16 +310,17 @@ if [ "$WITH_HOOKS" -eq 1 ]; then
   fi
 fi
 if [ "$REMOVE_HOOKS" -eq 1 ] || [ -n "$PLAN_FILE" ]; then
-  if ! command -v python3 >/dev/null 2>&1; then problem "--remove-hooks 與 --plan 需要 python3"; fi
+  if ! command -v python3 >/dev/null 2>&1; then problem "--remove-hooks 與 --plan 需要 python3"
+  elif [ -z "$HOOK_SPECS" ]; then problem "讀不到各家工具的 hook 設定清單：$(python3 "$MERGE_HOOKS" --list 2>&1 | tail -n 1)"; fi
 fi
 if [ "$REMOVE_HOOKS" -eq 1 ] && [ -z "$PROBLEMS" ]; then
-  for spec in ".claude/settings.json:claude" ".codex/hooks.json:codex"; do
+  for spec in $HOOK_SPECS; do
     if [ -L "$PROJECT/${spec%%:*}" ]; then problem "${spec%%:*} 是 symlink：腳本不寫入設定檔的連結"
     elif ! out="$(python3 "$MERGE_HOOKS" --target "$PROJECT/${spec%%:*}" --agent "${spec##*:}" --remove --check 2>&1)"; then problem "$out"; fi
   done
-  for f in tools/hooks/collab_hook.py tools/hooks/collab_adapters.py tools/hooks/doc_check.py .claude/settings.json .codex/hooks.json; do
+  for f in $HOOK_FILES $HOOK_CONFIGS; do
     if [ -L "$PROJECT/$f" ]; then problem "$f 是 symlink：腳本不刪也不寫連結"; fi
-    check_parent_chain "$f"  # .claude、.codex、tools/hooks 是 symlink 目錄時，刪除與寫入會落到專案外
+    check_parent_chain "$f"  # 這些目錄是 symlink 時，刪除與寫入會落到專案外
   done
 fi
 PLAN_LINES=""
@@ -556,19 +567,15 @@ if [ "$WITH_DESIGN" -eq 1 ]; then
 fi
 
 # ---- kit 擁有的程序檔：每次整份覆寫，並寫版本戳 ----
-for p in "$ASSETS"/procedures/*.md; do
-  overwrite_kit_file "$p" "docs/procedures/$(basename "$p")"
-done
+for rel in $KIT_DOCS; do overwrite_kit_file "$ASSETS/${rel#docs/}" "$rel"; done
 # ---- Claude Code 的額度提醒 mod（預設安裝；--no-quota-notice 時略過）----
 if [ "$WITH_QUOTA" -eq 1 ]; then
   for n in $QUOTA_NAMES; do overwrite_kit_file "$ASSETS/quota-notice/$n" "$QUOTA_DIR/$n"; done
 fi
 # ---- agent hook 與 git pre-commit（預設安裝；--no-hooks 時略過）----
 if [ "$WITH_HOOKS" -eq 1 ]; then
-  for hf in collab_hook.py collab_adapters.py doc_check.py; do
-    overwrite_kit_file "$ASSETS/hooks/$hf" "tools/hooks/$hf"
-  done
-  for spec in ".claude/settings.json:claude" ".codex/hooks.json:codex"; do
+  for rel in $HOOK_FILES; do overwrite_kit_file "$ASSETS/hooks/$(basename "$rel")" "$rel"; done
+  for spec in $HOOK_SPECS; do
     hrel="${spec%%:*}"; hagent="${spec##*:}"
     margs=(--target "$PROJECT/$hrel" --agent "$hagent")
     if [ "$ALLOW_PUSH_MAIN" -eq 1 ]; then margs+=(--allow-push-main); fi
@@ -591,27 +598,30 @@ if [ "$WITH_HOOKS" -eq 1 ]; then
       *) echo "merge_hooks.py 回傳了無法辨識的結果：$mout" >&2; exit 1 ;;
     esac
   done
-  # git pre-commit：只覆寫自己裝的（檔內有標記）；內容不同時舊檔先留成 .bak.N；已有別人的 hook 就不動
-  HOOK_SRC="$ASSETS/hooks/pre-commit"
-  HOOK_DEST="$GIT_HOOKS_DIR/pre-commit"
+  # git 的 pre-commit 與 pre-push：只覆寫自己裝的（檔內有標記）；內容不同時舊檔先留成 .bak.N；已有別人的 hook 就不動
+  for gh in pre-commit pre-push; do
+  HOOK_SRC="$ASSETS/hooks/$gh"
+  HOOK_DEST="$GIT_HOOKS_DIR/$gh"
+  case "$gh" in pre-commit) GH_LINE='python3 tools/hooks/git_guard.py commit && python3 tools/hooks/doc_check.py || exit 1' ;; *) GH_LINE='python3 tools/hooks/git_guard.py push "$@" || exit 1（放在會讀標準輸入的指令之前，例如 git lfs；那個指令之後要再收到同一份輸入）' ;; esac
   if [ -e "$HOOK_DEST" ] || [ -L "$HOOK_DEST" ]; then
-    if [ -f "$HOOK_DEST" ] && [ ! -L "$HOOK_DEST" ] && grep -q 'collab-kit-init pre-commit' "$HOOK_DEST"; then
-      if same_text "$HOOK_DEST" "$HOOK_SRC"; then report "已是新版" "git pre-commit"
-      elif [ "$DRY" -eq 1 ]; then report "待覆寫" "git pre-commit（舊檔留成 $(shown "$(backup_dest git-hooks/pre-commit "$HOOK_DEST")")）"
+    if [ -f "$HOOK_DEST" ] && [ ! -L "$HOOK_DEST" ] && grep -q "collab-kit-init $gh" "$HOOK_DEST"; then
+      if same_text "$HOOK_DEST" "$HOOK_SRC"; then report "已是新版" "git $gh"
+      elif [ "$DRY" -eq 1 ]; then report "待覆寫" "git $gh（舊檔留成 $(shown "$(backup_dest git-hooks/$gh "$HOOK_DEST")")）"
       else
-        HBAK="$(backup_dest git-hooks/pre-commit "$HOOK_DEST")"
-        make_backup "$HOOK_DEST" "$HBAK" git-hooks/pre-commit "覆寫自己裝的 pre-commit"
+        HBAK="$(backup_dest git-hooks/$gh "$HOOK_DEST")"
+        make_backup "$HOOK_DEST" "$HBAK" git-hooks/$gh "覆寫自己裝的 $gh"
         cp "$HOOK_SRC" "$HOOK_DEST"; chmod +x "$HOOK_DEST"
-        report "覆寫" "git pre-commit（舊檔留成 $(shown "$HBAK")）"
+        report "覆寫" "git $gh（舊檔留成 $(shown "$HBAK")）"
       fi
     else
-      report "略過" "git pre-commit：已有別的 hook，不覆蓋。請在它裡面加一行 python3 tools/hooks/doc_check.py"
+      report "略過" "git $gh：已有別的 hook，不覆蓋。請在它裡面加一行 $GH_LINE"
     fi
   elif [ "$DRY" -eq 1 ]; then
-    report "待建立" "git pre-commit"
+    report "待建立" "git $gh"
   else
-    mkdir -p "$GIT_HOOKS_DIR"; cp "$HOOK_SRC" "$HOOK_DEST"; chmod +x "$HOOK_DEST"; report "建立" "git pre-commit"
+    mkdir -p "$GIT_HOOKS_DIR"; cp "$HOOK_SRC" "$HOOK_DEST"; chmod +x "$HOOK_DEST"; report "建立" "git $gh"
   fi
+  done
 fi
 # ---- --remove-hooks：移除先前裝的 hook（只動 kit 裝的東西；專案改過的先備份）----
 remove_kit_file() {  # $1=專案相對路徑  $2=kit 版來源。只刪安裝清單（manifest）列過的檔
@@ -626,7 +636,7 @@ remove_kit_file() {  # $1=專案相對路徑  $2=kit 版來源。只刪安裝清
   rm -f "$dest"; report "移除" "$rel$note"; mark_touched "$rel"
 }
 if [ "$REMOVE_HOOKS" -eq 1 ]; then
-  for spec in ".claude/settings.json:claude" ".codex/hooks.json:codex"; do
+  for spec in $HOOK_SPECS; do
     hrel="${spec%%:*}"
     margs=(--target "$PROJECT/$hrel" --agent "${spec##*:}" --remove)
     if [ "$DRY" -eq 1 ]; then margs+=(--dry-run); else margs+=(--apply); fi
@@ -644,27 +654,29 @@ if [ "$REMOVE_HOOKS" -eq 1 ]; then
       *) echo "merge_hooks.py 回傳了無法辨識的結果：$mout" >&2; exit 1 ;;
     esac
   done
-  for hf in collab_hook.py collab_adapters.py doc_check.py; do remove_kit_file "tools/hooks/$hf" "$ASSETS/hooks/$hf"; done
+  for rel in $HOOK_FILES; do remove_kit_file "$rel" "$ASSETS/hooks/$(basename "$rel")"; done
   if [ "$DRY" -eq 0 ]; then rmdir "$PROJECT/tools/hooks" 2>/dev/null || true; fi  # 只刪空目錄；專案自己放的檔留著
   RM_HOOKS_DIR="$(git -C "$PROJECT" rev-parse --git-path hooks 2>/dev/null || true)"
   if [ -n "$RM_HOOKS_DIR" ]; then
     case "$RM_HOOKS_DIR" in /*) ;; *) RM_HOOKS_DIR="$PROJECT/$RM_HOOKS_DIR" ;; esac
-    RM_DEST="$RM_HOOKS_DIR/pre-commit"
-    if [ -f "$RM_DEST" ] && [ ! -L "$RM_DEST" ] && grep -q 'collab-kit-init pre-commit' "$RM_DEST"; then
-      if [ "$DRY" -eq 1 ]; then report "待移除" "git pre-commit"
+    for gh in pre-commit pre-push; do
+    RM_DEST="$RM_HOOKS_DIR/$gh"
+    if [ -f "$RM_DEST" ] && [ ! -L "$RM_DEST" ] && grep -q "collab-kit-init $gh" "$RM_DEST"; then
+      if [ "$DRY" -eq 1 ]; then report "待移除" "git $gh"
       else
-        if ! same_text "$RM_DEST" "$ASSETS/hooks/pre-commit"; then
-          RM_BAK="$(backup_dest git-hooks/pre-commit "$RM_DEST")"; make_backup "$RM_DEST" "$RM_BAK" git-hooks/pre-commit "移除前備份改過的 pre-commit"
+        if ! same_text "$RM_DEST" "$ASSETS/hooks/$gh"; then
+          RM_BAK="$(backup_dest git-hooks/$gh "$RM_DEST")"; make_backup "$RM_DEST" "$RM_BAK" git-hooks/$gh "移除前備份改過的 $gh"
         fi
-        rm -f "$RM_DEST"; report "移除" "git pre-commit"
+        rm -f "$RM_DEST"; report "移除" "git $gh"
       fi
     fi
+    done
   fi
 fi
-# 版本戳＝kit 擁有的檔（規則全文＋程序檔＋hook 檔）的內容雜湊；hook 檔有改，所有專案的版本戳都會變。不用 git 短碼：skill 被複製進專案後，git 會回報專案自己的 commit。
-# 安裝腳本與 merge_hooks.py 也算進來：它們決定裝出什麼。hook 檔逐一列出，不用 hooks/*（會吃到 __pycache__ 之類的目錄）
-KIT_VER="$(cat "$RULES_SRC" "$ASSETS"/procedures/*.md "$ASSETS"/hooks/collab_hook.py "$ASSETS"/hooks/collab_adapters.py \
-  "$ASSETS"/hooks/doc_check.py "$ASSETS"/hooks/pre-commit "$SKILL_DIR/scripts/install.sh" "$MERGE_HOOKS" "$PLAN_PY" \
+# 版本戳＝kit 擁有的檔（規則全文＋程序檔＋各家說明檔＋hook 檔）的內容雜湊；hook 檔有改，所有專案的版本戳都會變。不用 git 短碼：skill 被複製進專案後，git 會回報專案自己的 commit。
+# 安裝腳本與 merge_hooks.py 也算進來：它們決定裝出什麼。hook 檔用 hooks/*.py，不用 hooks/*（會吃到 __pycache__ 之類的目錄）
+KIT_VER="$(cat "$RULES_SRC" "$ASSETS"/procedures/*.md "$ASSETS"/agents/*.md "$ASSETS"/hooks/*.py \
+  "$ASSETS"/hooks/pre-commit "$ASSETS"/hooks/pre-push "$SKILL_DIR/scripts/install.sh" "$MERGE_HOOKS" "$PLAN_PY" \
   "$ASSETS"/quota-notice/.claude-plugin/plugin.json "$ASSETS"/quota-notice/.gitignore "$ASSETS"/quota-notice/hooks/hooks.json \
   "$ASSETS"/quota-notice/hooks/register.ts "$ASSETS"/quota-notice/types/index.d.ts | tr -d '\r' | md5sum | cut -c1-12)"
 VER_FILE="$PROJECT/.collab-kit-version"
@@ -683,9 +695,7 @@ fi
 # ---- 安裝清單：kit 擁有的檔與雜湊；舊清單裡有、kit 已不出貨的檔回報成孤兒（不刪）----
 # 清單不算進版本戳。加 --no-hooks 時，舊清單裡的 hook 腳本原樣沿用（它們仍是 kit 出貨的檔，只是這次沒裝）。
 # 安裝選項也記在清單（`# option:` 一行），下次重裝沒指定時沿用。MANIFEST、OLD_MAN、OLD_OPTS 在開頭已讀好。
-HOOK_FILES="tools/hooks/collab_hook.py tools/hooks/collab_adapters.py tools/hooks/doc_check.py"
-SHIPPED=" $RULES_REL .collab-kit-version $HOOK_FILES $QUOTA_FILES "
-for p in "$ASSETS"/procedures/*.md; do SHIPPED="${SHIPPED}docs/procedures/$(basename "$p") "; done
+SHIPPED=" $RULES_REL .collab-kit-version $HOOK_FILES $QUOTA_FILES $KIT_DOCS "
 # kit 自己是 git repo 根（<根>/skills/collab-kit-init）且有 origin 時，記下版本供開工 hook 比對上游
 KIT_LINE=""; KIT_ROOT=""
 if [ "$(git -C "$SKILL_DIR" rev-parse --show-prefix 2>/dev/null)" = "skills/collab-kit-init/" ]; then
@@ -785,18 +795,20 @@ echo
 echo "== 安裝的 hook（安裝的 agent 要把這一段原樣列給 user）=="
 if [ "$WITH_HOOKS" -eq 1 ]; then
   if [ "$DRY" -eq 1 ]; then echo "  （--dry-run：以下是會裝的 hook，還沒寫入）"; fi
-  for spec in ".claude/settings.json:claude" ".codex/hooks.json:codex"; do
+  for spec in $HOOK_SPECS; do
     echo "  ${spec%%:*}（${spec##*:}）："
     while IFS="$(printf '\t')" read -r ev mt why; do
       [ -n "$ev" ] || continue
+      if [ "$ev" = "-" ]; then echo "    還要你做：${why%$'\r'}"; continue; fi
       why="${why%$'\r'}"  # Windows 的 python3 print 會帶 CR
       if [ "$mt" = "-" ]; then mt=""; fi
       echo "    - $ev${mt:+（matcher: $mt）}：$why"
     done < <(python3 "$MERGE_HOOKS" --agent "${spec##*:}" --describe)
   done
   if [ "$ALLOW_PUSH_MAIN" -eq 1 ]; then echo "  --allow-push-main：PreToolUse 不擋 push main / master／預設分支（force push 仍擋）"; fi
-  echo "  git pre-commit：Markdown 不超過 32 KiB、STATE.md 不超過 6 KiB、CLAUDE.md 有匯入、產生區塊（<!-- generated: 名稱 -->）等於 tools/gen/<名稱>.py 的輸出（擋 commit）；文件引用的路徑不存在只警告（已有別人的 pre-commit 時見上方〈檔案〉的「略過」）"
-  echo "  hook 腳本：tools/hooks/collab_hook.py、tools/hooks/collab_adapters.py、tools/hooks/doc_check.py"
+  echo "  git pre-commit：新增金鑰檔或金鑰內容、Markdown 超過 32 KiB、STATE.md 超過 6 KiB、入口檔沒匯入規則檔、產生區塊（<!-- generated: 名稱 -->）和 tools/gen/<名稱>.py 的輸出不同時擋 commit；文件引用的路徑不存在只警告"
+  echo "  git pre-push：推 main／master／預設分支（--allow-push-main 時不擋）、force push 前要 user 同意；人在終端機會問一次，agent 直接擋下。對任何工具都有效，也會問到 user 自己（已有別人的 git hook 時見上方〈檔案〉的「略過」）"
+  echo "  hook 腳本：$HOOK_FILES"
 elif [ "$REMOVE_HOOKS" -eq 1 ]; then
   echo "  已移除 collab 的 hook（--remove-hooks）：見上方〈檔案〉的「移除」各列；之後的重裝沿用「不裝」"
 else
@@ -808,10 +820,9 @@ fi
 if [ "$WITH_HOOKS" -eq 1 ]; then
   echo
   echo "== hook 還需要你做 =="
-  echo "  Codex：hook 要先被信任才會跑。在 Codex 開 /hooks，核准 collab 的 hook（hook 或腳本有變動時要重新核准）"
-  echo "  Claude Code：開啟這個專案時接受專案信任對話框；改過設定檔後用 /hooks 確認載入"
-  echo "  hook 只是護欄：兩邊逾時或出錯時工具都會照常執行"
-  echo "  確認有沒有生效：各開一次 session 後跑 python3 tools/hooks/collab_hook.py --health，看兩邊的最後觸發時間"
+  echo "  各家要做的事見上一段每家最後的「還要你做」"
+  echo "  hook 只是護欄：逾時或出錯時工具都會照常執行"
+  echo "  確認有沒有生效：各開一次 session 後跑 python3 tools/hooks/collab_hook.py --health，看每家的最後觸發時間"
   if [ "$DRY" -eq 0 ] && [ -f "$PROJECT/tools/hooks/collab_hook.py" ]; then
     python3 "$PROJECT/tools/hooks/collab_hook.py" --health --project "$PROJECT" 2>&1 | tr -d '\r' | sed 's/^/    目前：/'
   fi

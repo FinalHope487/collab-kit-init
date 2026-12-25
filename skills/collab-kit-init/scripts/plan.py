@@ -37,11 +37,11 @@ sys.dont_write_bytecode = True
 
 SKILL = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ASSETS = os.path.join(SKILL, "assets")
-HOOK_FILES = ("collab_hook.py", "collab_adapters.py", "doc_check.py")
+HOOK_FILES = tuple(sorted(n for n in os.listdir(os.path.join(ASSETS, "hooks")) if n.endswith(".py")))
 ACTIONS = ("same", "create", "update", "keep-local", "conflict", "orphan")
 VERSION_FILES = (".collab-kit-version",)  # 版本戳每次都由 install.sh 重寫，不比對
 SCRIPTS = (os.path.join(SKILL, "scripts", "install.sh"), os.path.join(SKILL, "scripts", "merge_hooks.py"),
-           os.path.abspath(__file__), os.path.join(ASSETS, "hooks", "pre-commit"))
+           os.path.abspath(__file__), os.path.join(ASSETS, "hooks", "pre-commit"), os.path.join(ASSETS, "hooks", "pre-push"))
 DIFF_LINES = 200
 
 
@@ -79,10 +79,9 @@ QUOTA_NAMES = (".claude-plugin/plugin.json", ".gitignore", "hooks/hooks.json", "
 def shipped(options):
     """kit 這版會寫入的 kit 擁有檔：[(專案相對路徑, 來源)]。上次選了不裝 hook 就不列 hook 檔。"""
     files = [("AGENTS.md", os.path.join(ASSETS, "agents-rules.md"))]
-    proc = os.path.join(ASSETS, "procedures")
-    for name in sorted(os.listdir(proc)):
-        if name.endswith(".md"):
-            files.append(("docs/procedures/" + name, os.path.join(proc, name)))
+    for folder in ("procedures", "agents"):
+        source = os.path.join(ASSETS, folder)
+        files += [("docs/%s/%s" % (folder, name), os.path.join(source, name)) for name in sorted(os.listdir(source)) if name.endswith(".md")]
     if options.get("hooks", "1") != "0":
         files += [("tools/hooks/" + name, os.path.join(ASSETS, "hooks", name)) for name in HOOK_FILES]
     if options.get("quota-notice", "1") != "0":
