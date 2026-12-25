@@ -22,3 +22,4 @@
 
 - 內建問答工具是 `ask_question`。hook 讀不到它的回答，要登記同意時引用 user 在對話裡打的話
 - hook 設定在 `.agents/hooks.json`，照官方規格寫成，還沒在 agy 上實測。沒有收到 session 清單，或 `--health` 顯示未觸發，就是沒生效：改照 `docs/agents/generic.md` 做
+- `.agents/hooks.json` 的啟動指令依安裝時的作業系統決定（Windows 用 `python`，其他用 `python3`）；換到另一種系統要重跑安裝

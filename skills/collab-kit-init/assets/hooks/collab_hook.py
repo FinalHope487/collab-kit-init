@@ -1827,7 +1827,10 @@ def start_command(argv):
     agent = adapters.Agent()
     agent.loads_state = True  # AGENTS.md 已經要它自己讀
     session_start(agent, data, root)
-    snapshot_data(root, session_key(code))
+    try:
+        snapshot_data(root, session_key(code))
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+        emit("真實資料沒有備份（%s），收尾時不會檢查它有沒有變。\n" % exc)
     emit("開工代碼：%s\n回報前執行：python3 tools/hooks/collab_hook.py --finish %s\n%s\n" % (code, code, NOTE_HELP.format(key=session_key(code))))
     return 0
 
@@ -1844,9 +1847,12 @@ def finish_command(argv):
     notes = baseline_reminders(root, code, [], repeat=True) + questions_reminder(root, code)
     if todo:
         notes.append(REMINDER_TODO.format(items=item_lines(todo)))
-    changed = changed_data(root, {"session_id": code})
-    if changed:
-        notes.append(DATA_CHANGED.format(files="\n".join(changed)))
+    try:
+        changed = changed_data(root, {"session_id": code})
+        if changed:
+            notes.append(DATA_CHANGED.format(files="\n".join(changed)))
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+        notes.append("真實資料比對失敗（%s），自己確認有沒有被試跑或測試改到。" % exc)
     emit(("回報前還有這些要處理：\n" + "\n".join(notes) if notes else "沒有待收尾的事，可以回報。") + "\n")
     return 0
 

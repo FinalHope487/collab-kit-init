@@ -1767,6 +1767,22 @@ class EveryTool(unittest.TestCase):
         self.assertEqual(self.agy("Gemini Hydrogen", 0, "read_file", Path=os.path.join(self.repo, ".env"))["decision"], "force_ask")
         self.assertNotIn("reason", self.agy("Gemini Hydrogen", 0, "read_file", Path=os.path.join(self.repo, "a.txt")))
 
+    def test_start_and_finish_survive_unreadable_data(self):
+        tool = os.path.join(self.repo, "tools", "hooks", "collab_hook.py")
+        with open(tool, encoding="utf-8") as f:
+            text = f.read()
+        for name in ("def snapshot_data(root, key):\n", "def changed_data(root, data):\n"):
+            self.assertEqual(text.count(name), 1)
+            text = text.replace(name, name + "    raise OSError('讀不到')\n")
+        with open(tool, "w", encoding="utf-8") as f:
+            f.write(text)
+        start = run(["python3", tool, "--start"], cwd=self.repo)
+        self.assertEqual(start.returncode, 0, start.stderr)
+        code = re.search(r"開工代碼：([0-9a-f]{8})", start.stdout).group(1)
+        done = run(["python3", tool, "--finish", code], cwd=self.repo)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("比對失敗", done.stdout)
+
     def test_start_and_finish_without_hooks(self):
         tool = os.path.join(self.repo, "tools", "hooks", "collab_hook.py")
         start = run(["python3", tool, "--start"], cwd=self.repo)
