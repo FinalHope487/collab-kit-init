@@ -92,6 +92,124 @@ def bash_payload(cwd, command):
     return {"hook_event_name": "PreToolUse", "cwd": cwd, "tool_name": "Bash", "tool_input": {"command": command}}
 
 
+class TrialRunGuard(unittest.TestCase):
+    """專案有真實資料時，執行專案自己的程式前先擋一次。"""
+
+    def setUp(self):
+        self.repo = new_repo()
+        self.addCleanup(shutil.rmtree, self.repo, True)
+        with open(os.path.join(self.repo, ".git", "info", "exclude"), "a") as f:
+            f.write("data/\n")
+        for rel in ("data/notes.json", "notes.py", "other.py", "cli.js", "pkg/__init__.py", "pkg/tool.py",
+                    "tools/outline.py", "tools/hooks/x.py", "tests/test_notes.py", "package.json"):
+            self.write(rel, "{}" if rel.endswith(".json") else "")
+        self.prompt()
+
+    def write(self, rel, text):
+        path = os.path.join(self.repo, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+
+    def prompt(self, session="s1"):
+        done = hook("claude", {"hook_event_name": "UserPromptSubmit", "cwd": self.repo, "session_id": session, "prompt": "x"})
+        self.assertEqual(done.returncode, 0, done.stderr)
+
+    def shell(self, command, session="s1", agent="claude"):
+        done = hook(agent, dict(bash_payload(self.repo, command), session_id=session))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return verdict(done)
+
+    def denied(self, command, session):
+        self.prompt(session)
+        kind, reason = self.shell(command, session)
+        self.assertEqual(kind, "deny", command)
+        self.assertIn("data/notes.json", reason, command)
+        self.assertIn("暫存資料夾", reason, command)
+        return reason
+
+    def passes(self, command, session="s1"):
+        self.assertEqual(self.shell(command, session), (None, None), command)
+
+    def test_project_scripts_are_denied(self):
+        root = self.repo.replace("/", os.sep)
+        commands = [
+            "python notes.py delete 3", "python3 -u notes.py", "python -m notes", "python -m pkg.tool", "node cli.js",
+            "uv run notes.py", "uv run --with rich python notes.py", "npx tsx cli.js", "npm run seed", "npm start",
+            "bash -c \"python notes.py\"", "cd pkg && python tool.py", "python %s" % os.path.join(root, "notes.py"),
+            "python -c \"open('data/notes.json','w')\"", "python -c \"import os; os.remove(r'data\\notes.json')\"",
+            "FOO=1 python notes.py", "timeout 5 python notes.py",
+        ]
+        if os.name == "nt":
+            commands += ["python .\\notes.py", "python \"%s\\notes.py\"" % root]
+        for i, command in enumerate(commands):
+            self.denied(command, "p%d" % i)
+
+    def test_same_script_passes_the_second_time_and_another_is_still_denied(self):
+        self.assertEqual(self.shell("python notes.py delete 3")[0], "deny")
+        self.passes("python notes.py delete 3")
+        self.passes("python -u notes.py list")
+        self.passes("python -m notes")
+        self.assertEqual(self.shell("python other.py")[0], "deny")
+
+    def test_not_denied(self):
+        outside = tempfile.mkdtemp(prefix="collab-copy-")
+        self.addCleanup(shutil.rmtree, outside, True)
+        out = outside.replace("\\", "/")
+        for command in (
+            "git status", "ls data", "cat data/notes.json", "python tools/outline.py notes.py", "python tools/hooks/x.py",
+            "python -c \"print(1)\"", "python -m pip list", "python -m ruff check .", "python -m py_compile notes.py",
+            "node --check cli.js", "npx tsc --noEmit", "npx eslint .", "npm run lint", "npm run build", "npm run typecheck",
+            "uv run ruff check .", "ruff check .", "tsc", "npm install",
+            "cd %s && python notes.py delete 3" % out, "cp -r . %s && cd %s && python notes.py" % (out, out),
+            "cd \"$TMP\" && python notes.py", "cd $(mktemp -d) && node cli.js", "python %s/notes.py" % out,
+            "cd %s && python -c \"open('data/notes.json')\"" % out,
+        ):
+            self.passes(command)
+        reason = self.shell("cd %s && pytest" % out)[1]  # 副本裡跑全套：只有全套提醒
+        self.assertNotIn("data/notes.json", reason)
+
+    def test_no_real_data_means_no_guard(self):
+        os.unlink(os.path.join(self.repo, "data", "notes.json"))
+        self.prompt()
+        self.passes("python notes.py delete 3")
+
+    def test_without_a_session_index_nothing_is_denied(self):
+        self.passes("python notes.py", session="never-prompted")
+
+    def test_large_or_busy_databases_still_count(self):
+        os.unlink(os.path.join(self.repo, "data", "notes.json"))
+        self.write("data/busy.db", "v")
+        self.write("data/busy.db-wal", "pending")
+        self.prompt()
+        kind, reason = self.shell("python notes.py")
+        self.assertEqual(kind, "deny")
+        self.assertIn("data/busy.db", reason)
+
+    def test_test_commands_are_denied_once_per_session(self):
+        for i, command in enumerate(("pytest tests/test_notes.py", "python -m unittest tests.test_notes", "npm test -- foo",
+                                     "node --test", "python tests/test_notes.py", "uv run pytest -k x", "npx vitest run a")):
+            self.denied(command, "t%d" % i)
+            self.passes(command, "t%d" % i)
+        self.denied("pytest tests/test_notes.py", "once")
+        self.passes("npm test -- foo", "once")
+
+    def test_full_suite_and_data_reminders_are_merged(self):
+        reason = self.denied("pytest -q", "m")
+        self.assertIn("全套", reason)
+        self.passes("pytest -q", "m")
+        kind, reason = self.shell("npm test", "m")  # 另一條全套指令：只剩全套提醒
+        self.assertEqual(kind, "deny")
+        self.assertNotIn("data/notes.json", reason)
+
+    def test_push_in_the_same_line_is_still_checked(self):
+        command = "python notes.py && git push origin main"
+        self.assertEqual(self.shell(command)[0], "deny")
+        kind, reason = self.shell(command)
+        self.assertIsNotNone(kind)
+        self.assertIn("push", reason)
+
+
 class CoreHook(unittest.TestCase):
     def setUp(self):
         self.repo = new_repo()
