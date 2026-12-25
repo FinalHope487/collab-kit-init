@@ -892,17 +892,6 @@ class AgentGate(unittest.TestCase):
     def allow(self, key, what, count, quote):
         return run(["python3", CORE, "--note", key, "allow", what, str(count), quote], cwd=self.repo).returncode
 
-    def age_sonnets(self, key):
-        """把紀錄裡的開啟時間往前移，免得測試真的等一分鐘。"""
-        path = os.path.join(self.repo, ".git", "collab-session", key + ".jsonl")
-        with open(path, encoding="utf-8") as handle:
-            events = [json.loads(line) for line in handle]
-        with open(path, "w", encoding="utf-8") as handle:
-            for event in events:
-                if "when" in event:
-                    event["when"] -= 3600
-                handle.write(json.dumps(event, ensure_ascii=False) + "\n")
-
     def test_haiku_is_free_and_model_must_be_explicit(self):
         for _ in range(8):
             self.assertIsNone(self.open(model="haiku", prompt="x"))
@@ -911,7 +900,7 @@ class AgentGate(unittest.TestCase):
 
     def test_expensive_agents_need_consent_quoted_from_the_user(self):
         key = self.say("ultracode 幫我全面檢查")
-        cases = [("Workflow", {"script": "x"}, "workflow"), ("Agent", {"model": "opus"}, "opus"),
+        cases = [("Workflow", {"script": "agent('x', {model: 'opus'})"}, "workflow"), ("Agent", {"model": "opus"}, "opus"),
                  ("Agent", {"subagent_type": "fork", "model": "haiku"}, "fork"), ("Task", {"model": "fable"}, "other")]
         for tool, tool_input, what in cases:
             self.assertIn("allow " + what, self.open(tool, **tool_input))
@@ -957,9 +946,9 @@ class AgentGate(unittest.TestCase):
             self.assertEqual(self.allow(key, "workflow", 1, quote), 1, quote)
 
     def test_agreed_sonnets_count_towards_the_free_ones(self):
-        key = self.say("開 2 個 sonnet")
-        self.assertEqual(self.allow(key, "sonnet", 2, "開 2 個 sonnet"), 0)
-        self.assertEqual([self.open(model="sonnet") is None for _ in range(3)], [True, True, False])
+        key = self.say("開 5 個 sonnet")
+        self.assertEqual(self.allow(key, "sonnet", 5, "開 5 個 sonnet"), 0)
+        self.assertEqual([self.open(model="sonnet") is None for _ in range(6)], [True] * 5 + [False])
 
     def test_only_the_latest_message_is_kept(self):
         key = self.say("第一則的內容")
@@ -1010,7 +999,7 @@ class AgentGate(unittest.TestCase):
         with open(path, "w", encoding="utf-8") as handle:
             handle.write("agent('b', {label: 'x'})")
         self.assertIn("沒寫 model", self.open("Workflow", scriptPath=path))
-        self.assertIsNone(self.open("Workflow", script="agent('a', {model: 'haiku'})"))
+        self.assertIsNone(self.open("Workflow", script="agent('a', {model: 'opus'})"))
         reason = self.open("Workflow", script="agent('a', {model: 'haiku'}); agent('b', {model: M})")
         self.assertIn("haiku 1 處", reason)
         self.assertIn("看不出來 1 處", reason)
@@ -1036,23 +1025,70 @@ class AgentGate(unittest.TestCase):
         for script, wanted in cases:
             self.assertEqual(collab_adapters.workflow_models(script), wanted, script)
 
-    def test_one_sonnet_at_a_time(self):
+    def test_a_few_sonnets_are_free_but_many_need_consent(self):
         key = self.say("x")
-        self.assertIsNone(self.open(model="sonnet"))
+        self.assertEqual([self.open(model="sonnet") is None for _ in range(4)], [True, True, True, False])
         self.assertIn("allow sonnet", self.open(model="sonnet"))
-        for _ in range(2):
-            self.age_sonnets(key)
-            self.assertIsNone(self.open(model="sonnet"))
-        self.age_sonnets(key)
+        self.assertIsNone(self.open(model="haiku"))
+        self.say("可以，再開 1 個 sonnet")
+        self.assertEqual(self.allow(key, "sonnet", 1, "再開 1 個 sonnet"), 0)
+        self.assertEqual([self.open(model="sonnet") is None for _ in range(4)], [True, True, True, False])
+
+    def test_parallel_sonnets_never_pass_the_limit(self):
+        self.say("x")
+        with concurrent.futures.ThreadPoolExecutor(8) as pool:
+            replies = list(pool.map(lambda _: self.open(model="sonnet"), range(8)))
+        self.assertEqual(replies.count(None), 3)
+
+    def test_workflow_follows_the_same_limits(self):
+        haiku, sonnet, opus = ("agent('x', {model: '%s'})" % m for m in ("haiku", "sonnet", "opus"))
+        self.say("ultracode 檢查一下")
+        self.assertIsNone(self.open("Workflow", script="await parallel(items.map(i => () => %s))" % haiku))
+        self.assertIsNone(self.open("Workflow", script="const f = await pipeline(xs, x => %s)\nconst r = await %s" % (haiku, sonnet)))
+        self.assertIn("allow workflow", self.open("Workflow", script="parallel([() => %s, () => %s, () => %s])" % (sonnet, sonnet, sonnet)))
+        self.assertIsNone(self.open("Workflow", script="parallel([() => %s, () => %s])" % (sonnet, sonnet)))
         self.assertIsNotNone(self.open(model="sonnet"))
         self.say("下一件事")
+        self.assertIn("數不出會開幾個", self.open("Workflow", script="parallel(xs.map(x => () => %s))" % sonnet))
+        for script in (opus, haiku + ";" + opus, "agent('x', {model: 'fable'})", "agent('x', opts)", "log('x')"):
+            self.assertIn("allow workflow", self.open("Workflow", script=script), script)
+        self.assertIn("沒寫 model", self.open("Workflow", script=haiku + "; agent('b')"))
         self.assertIsNone(self.open(model="sonnet"))
+        self.assertIsNone(self.open("Workflow", script=haiku + "; return {agent: 'x'}"))
+        self.assertIsNotNone(self.open("Workflow", script="agent('x', {agentType: 'fork', model: 'haiku'})"))
+        key = self.say("可以，開 1 個 workflow")
+        self.assertEqual(self.allow(key, "workflow", 1, "開 1 個 workflow"), 0)
+        self.assertIsNone(self.open("Workflow", script=sonnet))
+        self.assertIsNone(self.open("Workflow", script=opus))
+        self.assertIsNotNone(self.open("Workflow", script=opus))
 
-    def test_parallel_sonnets_only_let_one_through(self):
-        self.say("x")
-        with concurrent.futures.ThreadPoolExecutor(5) as pool:
-            replies = list(pool.map(lambda _: self.open(model="sonnet"), range(5)))
-        self.assertEqual(replies.count(None), 1)
+    def test_sonnets_that_may_run_many_times_are_found(self):
+        sys.path.insert(0, os.path.dirname(CORE))
+        self.addCleanup(sys.path.remove, os.path.dirname(CORE))
+        import collab_adapters
+        a = "agent('看 for 迴圈', {model: 'sonnet'})"
+        once = [a, "const r = await %s; return r", "const g = (x) => x.text\nconst r = await %s", "const g = xs.map(x => x.id)\nconst r = await %s",
+                "await parallel([() => %s, () => agent('y', {model: 'haiku'})])", "(await parallel([async () => %s])).filter(Boolean)",
+                "for (const x of xs) { log(x) }\nconst r = await %s", "for (const x of xs) { log(x) } await %s", "if (bad) { await %s } else { log('x') }",
+                "try { await %s } catch (e) { log(e) }", "const r = {a: await %s, b: 1}", "agent('讀 ' + (await %s), {model: 'haiku'})",
+                "xs.map(x => agent(x, {model: 'haiku'}))", "const [p, q] = await Promise.all([%s, agent('z', {model: 'haiku'})])", "out.push(await %s)",
+                "return JSON.stringify(await %s)", "switch (args.mode) { case 1: await %s }", "const dedup = (xs) => {\n  return xs\n}\nphase('Review')\nawait %s",
+                "const fmt = x => x.text\nreturn await %s", "for (const f of files) log(f)\nawait %s", "const r = {f: x => x, g: await %s}"]
+        many = ["for (const x of xs) await %s", "for (const x of xs)\n  await %s", "for (;;) { await %s }", "while (n--) { if (x) { await %s } }", "do { await %s } while (x)",
+                "for (const x of xs)\n  if (x) await %s", "xs.map(x => %s)", "parallel(xs.map(x => () => %s))", "pipeline(xs, x => %s)", "const f = () => %s", "const f = async (x) => { return %s }",
+                "function f() { return %s }", "Array.from({length: 9}, () => %s)", "parallel([() => { for (const x of xs) { %s } }])", "[() => %s].forEach(run)",
+                "xs.forEach(function (x) { %s })", "const o = {f() { return %s }}", "parallel([() => parallel(xs.map(x => () => %s))])",
+                "for (const f of fs) if (f.skip) { log(f) } else { await %s }", "for (const f of fs) if (f.pre) { log(f) } else await %s", "for (const f of fs) if (f) try { log(f) } finally { await %s }",
+                "for (const f of fs) log(f), await %s", "for (const f of fs)\n  if (f)\n    await %s", "while (await %s) {}", "class A { m() { return %s } }"]
+        for wanted, scripts in ((False, once), (True, many)):
+            for script in scripts:
+                script = script.replace("%s", a)
+                self.assertEqual(collab_adapters.workflow_repeats(script, "sonnet"), wanted, script)
+        self.assertTrue(collab_adapters.workflow_repeats("xs.map(x => agent(x, {model: 'claude-Sonnet-5-6'}))", "sonnet"))
+        started = time.time()
+        for huge in ("agent(\n" * 5000, "((((" * 5000 + a, ")]}" * 100 + a, "agent('沒關的", "", ("await " + a + "\n") * 4000, "x = [" + (a + ",\n") * 4000 + "]", "a + " * 9000 + a):
+            collab_adapters.workflow_repeats(huge, "sonnet")
+        self.assertLess(time.time() - started, 8, "hook 逾時就等於沒檢查")
 
 
 class RealData(unittest.TestCase):

@@ -41,8 +41,8 @@
                   · 跑全套測試（docs/testing.md 的 `<!-- collab:full-suite: 指令 -->` 清單，加上不帶範圍的
                     pytest、npm test 等通用指令）：同一 session 同一指令第 1 次擋下要 agent 確認需要全套，再執行一次放行
                   · Windows 上含反斜線的 sed -i／perl -i：同一 session 同一指令第 1 次擋下，建議改用腳本檔或編輯工具
-                - 開代理（只有 Claude）：Haiku 放行；Sonnet 一次一個放行；沒填 model 擋下要求明填；Opus 等其他模型、
-                  fork、Workflow、同時多個 Sonnet 擋下，user 同意後用 --note <清單代碼> allow 登記才放行
+                - 開代理（只有 Claude）：Haiku 與每則 user 訊息 3 個以內的 Sonnet 放行，寫在 Workflow 裡也一樣；沒填 model 擋下要求明填；
+                  Opus 等其他模型、fork、更多或數不出幾個的 Sonnet、看不出模型的 Workflow 擋下，user 同意後用 --note <清單代碼> allow 登記才放行
                 - 檔案工具（Claude 的 Edit／Write／Read、Codex 的 apply_patch）：碰 .env 與金鑰、憑證類檔案需要 user 同意
                 - 受保護檔分兩步，同一 session、同一組檔各自計數：kit 擁有的規則檔（AGENTS.md、docs/procedures/*.md），
                   以及公開契約與介面規範（docs/spec.md、DESIGN.md）。第 1 次 deny：規則檔要 agent 想想該不該放別處
@@ -1049,19 +1049,19 @@ PUSH_QUOTE_TAIL = (
     "user 這一輪已經叫你推到這個分支的話，先執行 python3 tools/hooks/collab_hook.py --note {key} allow push 1 'user 叫你推的原話'"
     "，再推一次就會放行，不必再問。"
 )
-SONNET_GAP = 60  # 秒；這段時間內的第二個 Sonnet 視為同時開
-SONNET_MAX = 3  # 每則 user 訊息之後；等於 docs/cold-review.md 的送審上限
+SONNET_MAX = 3  # 每則 user 訊息之後可以直接開的個數；等於 docs/cold-review.md 的送審上限
 REASON_AGENT_MODEL = (
     "開代理要明填 model，不然會沿用主對話的高階模型。照 AGENTS.md〈用最省的做法〉：先看能不能自己做完；"
     "要派就選做得到的最低階模型，測試與小事用 haiku，審查用 sonnet。填好再開一次。"
 )
 REASON_WORKFLOW_MODEL = (
     "這個 workflow 有 {missing} 個 agent() 沒寫 model，會沿用主對話的高階模型。每個都直接寫上 model（例如 model: 'haiku'），"
-    "照 AGENTS.md〈用最省的做法〉選做得到的最低階；補好再送，user 才看得到自己同意的是什麼。"
+    "照 AGENTS.md〈用最省的做法〉選做得到的最低階；補好再送。"
 )
 REASON_AGENT_GATE = (
     "這個（{what}）要 user 先同意才能開；開著 ultracode 也一樣。照 AGENTS.md〈用最省的做法〉，先看能不能自己做完，"
-    "或改用 haiku、一次一個 sonnet。真的需要才問 user：開幾個、什麼模型、大約多少花費、不開會少掉什麼。"
+    "或改用 haiku、每則 user 訊息 %d 個以內的 sonnet，那些不必問。真的需要才問 user：" % SONNET_MAX +
+    "開幾個、什麼模型、大約多少花費、不開會少掉什麼。"
     "user 不在就先做不需要它的部分。user 同意後在專案根目錄執行 "
     "python3 tools/hooks/collab_hook.py --note {key} allow {what} <個數> 'user 同意的原話'，再開那一批。"
     "不要改用別的工具、別的 session 或拆小來繞過。"
@@ -1075,7 +1075,10 @@ def agent_kind(tool_name, tool_input):
         return "workflow"
     if values.get("subagent_type") == "fork":
         return "fork"
-    model = values.get("model")
+    return model_family(values.get("model"))
+
+
+def model_family(model):
     if not isinstance(model, str) or not model.strip():
         return None
     return next((k for k in ("haiku", "sonnet", "opus") if k in model.lower()), "other")
@@ -1126,8 +1129,8 @@ def quoted_by_user(quote, said):
 
 
 def agent_state(path):
-    """這則 user 訊息之後：還沒用掉的同意、已登記過的引文、開過的 Sonnet；last 是上次開 Sonnet 的時間。"""
-    state = {"left": {}, "quotes": [], "sonnet": 0, "last": 0}
+    """這則 user 訊息之後：還沒用掉的同意、已登記過的引文、開過幾個 Sonnet。"""
+    state = {"left": {}, "quotes": [], "sonnet": 0}
     if not os.path.isfile(path):
         return state
     with open(path, encoding="utf-8") as handle:
@@ -1145,24 +1148,23 @@ def agent_state(path):
                 elif op == "agent":
                     if event["used"]:
                         state["left"][event["what"]] -= 1
-                    if event["what"] == "sonnet":
-                        state["sonnet"] += 1
-                        state["last"] = event["when"]
+                    state["sonnet"] += event.get("sonnets", int(event["what"] == "sonnet"))
             except (ValueError, KeyError, TypeError):
                 continue  # 壞掉的行由 session_items 說明
     return state
 
 
-def use_consent(root, key, what, free=lambda state, now: False):
-    """有同意額度或符合免問條件就記一筆並回 True。讀次數與記次數在同一把鎖裡，平行也不會多放。"""
+def use_consent(root, key, what, sonnets=None):
+    """有同意額度，或 sonnets（這次會開幾個 Sonnet；None＝不能免問）加上去不超過上限，就記一筆並回 True。讀次數與記次數在同一把鎖裡，平行也不會多放。"""
     path = session_path(root, key)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with session_lock(path):
-        state, now = agent_state(path), time.time()
-        used = state["left"].get(what, 0) > 0
-        if not used and not free(state, now):
+        state = agent_state(path)
+        free = sonnets is not None and state["sonnet"] + sonnets <= SONNET_MAX
+        used = state["left"].get(what, 0) > 0 and not (free and what == "workflow")  # 免問的 workflow 不吃掉別的 workflow 的同意
+        if not used and not free:
             return False
-        line = json.dumps({"op": "agent", "what": what, "used": used, "when": now, "at": time.strftime("%Y-%m-%d %H:%M")})
+        line = json.dumps({"op": "agent", "what": what, "used": used, "sonnets": sonnets or 0, "at": time.strftime("%Y-%m-%d %H:%M")})
         with open(path, "ab") as handle:
             handle.write((line + "\n").encode("utf-8"))
     return True
@@ -1174,20 +1176,27 @@ def check_agent(data, root):
         return None
     if kind is None:
         return REASON_AGENT_MODEL
-    seen = ""
+    seen, sonnets = "", 1 if kind == "sonnet" else None
     if kind == "workflow":
         script = workflow_script(data.get("tool_input"), data.get("cwd") or root)
         models = adapters.workflow_models(script or "") or [adapters.UNKNOWN_MODEL]
         if None in models:
             return REASON_WORKFLOW_MODEL.format(missing=models.count(None))
-        seen = "腳本裡看到的模型：%s（迴圈會開更多個；看不出來的要自己向 user 說明）。" % "、".join(
-            "%s %d 處" % ("看不出來" if m == adapters.UNKNOWN_MODEL else m, models.count(m)) for m in sorted(set(models)))
+        families = {model_family(m) for m in models}
+        if families == {"haiku"}:
+            return None
+        repeats = adapters.workflow_repeats(script or "", "sonnet")
+        if families <= {"haiku", "sonnet"} and not repeats:
+            sonnets = sum(model_family(m) == "sonnet" for m in models)
+        seen = "腳本裡看到的模型：%s（看不出來的要自己向 user 說明）。%s" % ("、".join(
+            "%s %d 處" % ("看不出來" if m == adapters.UNKNOWN_MODEL else m, models.count(m)) for m in sorted(set(models))),
+            "有 sonnet 寫在迴圈或函式裡（含 map、pipeline 的），數不出會開幾個；確定不多就逐個寫出來，例如 parallel([() => agent(...), () => agent(...)])。" if repeats else "")
     session_id = session_id_of(data, root)
     if session_id is None:
         return seen + REASON_AGENT_GATE.format(what=kind, key="<清單代碼>")
     key = session_key(session_id)
     try:
-        ok = use_consent(root, key, kind, lambda state, now: kind == "sonnet" and state["sonnet"] < SONNET_MAX and now - state["last"] >= SONNET_GAP)
+        ok = use_consent(root, key, kind, sonnets)
     except OSError as exc:
         return "無法核對代理用量（%s），先擋下；重試一次" % exc
     return None if ok else seen + REASON_AGENT_GATE.format(what=kind, key=key)

@@ -189,15 +189,86 @@ def _calls(code):
     return done
 
 
+_LEVEL_MAX = 5000  # 一個敘述超過這麼長就不細看，當成可能跑很多次，免得大腳本拖慢 hook
+
+
+def _runs_once(levels):
+    """呼叫外面每一層（由外到內）都沒有迴圈或函式本體才回 True。只是當別人的參數（Promise.all([...])、JSON.stringify(...)）只會跑一次。"""
+    if len(levels) > 50 or any(len(level) > _LEVEL_MAX for level in levels):
+        return False
+    levels = ["".join(level) for level in levels]
+    for k, text in enumerate(levels):
+        if re.search(r"\b(?:for|while|do|function)\b", text):
+            return False
+        if "=>" in text and not (  # 函式本體只認 parallel([() => agent(...)])
+            k >= 2 and re.match(r"\s*(?:async\s*)?\(\)\s*=>", text) and text.count("=>") == 1
+            and levels[k - 1].strip() == "[" and re.search(r"(?<![\w$.])parallel\s*\($", levels[k - 2])
+        ):
+            return False
+        if re.search(r"\)\s*\{$", text) and not re.search(r"\b(?:if|catch|switch)\s*\(\)\s*\{$", text):
+            return False  # 物件或類別裡的方法
+    return True
+
+
+def _single_calls(code):
+    """確定只會跑一次的 agent( 的括號位置。每一層只留目前這個敘述或項目，裡面已結束的括號縮成一對。"""
+    levels, blocks, found = [[]], [True], set()
+    for i, c in enumerate(code):
+        level = levels[-1]
+        if c in "([{":
+            level.append(c)
+            if c == "(" and re.search(r"(?<![\w$.])agent\s*$", code[max(0, i - 40):i]) and _runs_once(levels[:52]):
+                found.add(i)
+            blocks.append(c == "{" and re.search(r"(?:^|\)|=>|\b(?:else|try|finally|do))\s*\{$", "".join(level[-40:])) is not None)
+            levels.append([])
+        elif c in ")]}" and len(levels) > 1:
+            was_block = blocks.pop()
+            levels.pop()
+            levels[-1].append(c)
+            if was_block and not re.search(r"=>\s*\{\}$", "".join(levels[-1][-40:])) and not re.match(r"\s*(?:else|catch|finally|while)\b", code[i + 1:i + 40]):
+                levels[-1] = []
+        elif c == ";" or c == "," and not blocks[-1] or c == "\n" and blocks[-1] and _ends_statement(level, code[i:i + 80]):
+            levels[-1] = []
+        else:
+            level.append(c)
+    return found
+
+
+def _ends_statement(level, rest):
+    """沒寫分號時，這個換行是不是一句的結尾：前面是完整的運算式，後面接一個新的字。"""
+    before = "".join(level[-60:]).rstrip()
+    after = re.match(r"\s*([\w$]+)", rest)
+    if not after or after.group(1) in ("else", "catch", "finally", "while", "in", "of", "instanceof"):
+        return False
+    if re.search(r"\b(?:for|while|if)(?:\s+await)?\s*\(\)$|\b(?:else|do|await|async|return|new|typeof|const|let|var|of|in)$", before):
+        return False
+    return re.search(r"[\w$)\]}]$", before) is not None
+
+
+def workflow_repeats(script, family):
+    """用到這個模型的 agent() 有沒有可能跑很多次（在迴圈、函式、map 或 pipeline 裡），那樣就數不出會開幾個。"""
+    code, literals = _mask_js(script)
+    calls, single = _calls(code), _single_calls(code)
+    for name in re.finditer(r"(?<![\w$.])agent\s*\(", code):
+        close, commas = calls.get(name.end() - 1, (None, []))
+        if close is None or not commas or name.end() - 1 in single:
+            continue
+        if family in (_options_model(code, literals, commas[0] + 1, commas[1] if len(commas) > 1 else close) or "").lower():
+            return True
+    return False
+
+
 def workflow_models(script):
     """腳本裡每個 agent() 的模型。只認寫死在呼叫裡的；用變數、展開或別的 workflow 帶入時是 UNKNOWN_MODEL。
-    不是安全邊界：刻意把名稱拆開組出來的呼叫看不到，所以 workflow 仍要 user 同意。"""
+    不是安全邊界：刻意把名稱拆開組出來的呼叫看不到。"""
     code, literals = _mask_js(script)
     models = [UNKNOWN_MODEL] * len(re.findall(r"(?<![\w$.])workflow\s*\(", code))
+    models += [UNKNOWN_MODEL] * sum(literals.get(m.end()) == "fork" for m in re.finditer(r"\bagentType\s*:\s*", code))  # fork 沿用主對話的模型
     calls = _calls(code)
     for name in re.finditer(r"(?<![\w$.])agent\b(\s*\()?", code):
         if not name.group(1):
-            models.append(UNKNOWN_MODEL)
+            if not re.match(r"\s*:", code[name.end():name.end() + 20]) or not re.search(r"[{,]\s*$", code[max(0, name.start() - 80):name.start()]):
+                models.append(UNKNOWN_MODEL)  # 把 agent 存成別的名字；{agent: ...} 只是欄位名稱
             continue
         close, commas = calls.get(name.end() - 1, (None, []))
         if close is None:

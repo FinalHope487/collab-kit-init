@@ -86,7 +86,7 @@ PURPOSE = {
     "PreToolUse": "push main / master／預設分支、force push、碰 .env 與金鑰檔要 user 同意（Claude 用權限提示）；"
     "擋用 file:// 開本機頁面；改 AGENTS.md、docs/procedures/、docs/spec.md、DESIGN.md 第 1 次擋下，第 2 次起交給 user；"
     "跑全套測試、Windows 上含反斜線的 sed -i 第 1 次擋下提醒；"
-    "Claude 開代理時，Haiku 與一次一個 Sonnet 放行，Opus、fork、workflow（含 ultracode）等要 user 同意，workflow 有 agent() 沒寫 model 就退回",
+    "Claude 開代理時，Haiku 與每則 user 訊息 3 個以內的 Sonnet 放行（寫在 workflow 裡也一樣），Opus、fork、更多或數不出幾個的 Sonnet 要 user 同意，沒寫 model 就退回",
     "PostToolUse": "shell 指令改到不在 git 裡的真實資料時，告訴 agent 改了哪個檔與備份位置；記下檔案工具改過的檔與 user 在問答工具的回答（核對同意用）；shell 指令先失敗後成功時記一筆成功方法候選（都存在 .git 內，不進工作樹）",
     "Stop": "結束回合時還有沒 commit 的改動就擋一次，提醒照 docs/procedures/close-round.md 收尾；"
     "另列開工後 shell 改的檔與 ROADMAP 新增的行（同樣內容只提醒一次）；QUESTIONS.md 有本 session 還沒列給 user 的未答題時，"
