@@ -1535,11 +1535,11 @@ def data_copy(base, name):
 DATA_RUN_STORE = "collab-data-run"
 REASON_DATA_RUN = (
     "這個專案有不在 git 裡的真實資料：{files}。這條指令會執行專案自己的程式，可能寫到它們。"
-    "先把專案複製到暫存資料夾，在那裡跑。user 本來就要你操作這些真實資料，或你確定只讀不寫，原指令再執行一次會放行。"
+    "先把專案複製到新的暫存資料夾（`mktemp -d`），在那裡跑。user 本來就要你操作這些真實資料，或你確定只讀不寫，原指令再執行一次會放行。"
 )
 REASON_DATA_TEST = (
     "這個專案有不在 git 裡的真實資料：{files}。跑測試前先確認測試不會寫到它們（改過函式簽章後，舊測試可能寫進真實檔案）；"
-    "不確定就把專案複製到暫存資料夾跑。確認過再執行一次會放行，本 session 之後的測試不再提醒。"
+    "不確定就把專案複製到新的暫存資料夾（`mktemp -d`）跑。確認過再執行一次會放行，本 session 之後的測試不再提醒。"
 )
 _CD_PROGRAMS = {"cd", "chdir", "pushd", "set-location", "sl", "push-location"}
 _TEST_PROGRAMS = {"pytest", "py.test", "jest", "vitest", "mocha", "ava"}
