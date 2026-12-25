@@ -441,11 +441,11 @@ while IFS= read -r f; do
   case "$f" in
     # hook 要同時支援 Codex，這幾個檔必然出現 .codex／--agent codex；其餘仍禁止 codex。
     # README.md 與 SKILL.md 只允許在選用 hook 的章節提 Codex，由 tests/test_hooks.py 逐章節檢查。
-    skills/collab-kit-init/assets/hooks/*|skills/collab-kit-init/scripts/merge_hooks.py|skills/collab-kit-init/scripts/install.sh|skills/collab-kit-init/SKILL.md|README.md)
+    skills/collab-kit-init/assets/agents/*.md|skills/collab-kit-init/assets/hooks/*|skills/collab-kit-init/scripts/merge_hooks.py|skills/collab-kit-init/scripts/install.sh|skills/collab-kit-init/SKILL.md|README.md)
       # 開代理的把關規則要寫明模型級別，所以這幾檔可以出現 sonnet。
       pat='chatgpt' ;;
     # 規則檔、冷審查與模型選型表寫明用哪一級模型，可以出現 sonnet；仍禁止 codex。
-    skills/collab-kit-init/assets/agents/*.md|skills/collab-kit-init/assets/procedures/model-selection.md|skills/collab-kit-init/assets/agents-rules.md|skills/collab-kit-init/assets/cold-review.md)
+    skills/collab-kit-init/assets/procedures/model-selection.md|skills/collab-kit-init/assets/agents-rules.md|skills/collab-kit-init/assets/cold-review.md)
       pat='chatgpt|codex' ;;
     *) pat='chatgpt|codex|sonnet' ;;
   esac

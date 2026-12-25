@@ -15,7 +15,6 @@ PROJECT="$PWD"
 DRY=0
 # 安裝選項：空字串＝本次沒指定，依序沿用 .collab-kit-manifest 記的上次選項、再退回預設（hook 裝、design 不裝、不放行 push main）
 WITH_HOOKS=""
-WITH_JS_LINT=0
 WITH_DESIGN=""
 WITH_QUOTA=""
 ALLOW_PUSH_MAIN=""
@@ -27,7 +26,7 @@ BACKUP_DIR=""
 usage() {
   cat <<'USAGE'
 用法: install.sh [--project DIR] [--dry-run] [--backup-dir DIR] [--no-hooks | --with-hooks | --remove-hooks]
-                  [--allow-push-main | --no-allow-push-main] [--with-design | --no-design] [--with-js-lint] [--with-quota-notice | --no-quota-notice] [--layout root|docs] [--plan FILE]
+                  [--allow-push-main | --no-allow-push-main] [--with-design | --no-design] [--with-quota-notice | --no-quota-notice] [--layout root|docs] [--plan FILE]
 
   安裝選項（hook、design、quota-notice、allow-push-main、layout）記在 .collab-kit-manifest；重裝時沒指定的選項沿用上次，第一次安裝用預設。
   報告開頭會列出每個選項的值與來源（本次指定／沿用上次／預設）。
@@ -50,7 +49,6 @@ usage() {
   --no-allow-push-main  取消上次的 --allow-push-main
   --with-design   第一次安裝的預設：建 DESIGN.md（介面設計規範）、docs/uiux-exploration.md（上限探索流程）、
                   docs/uiux-resources.md（外部資源索引）。專案擁有：缺才建、已存在不覆蓋
-  --with-js-lint  只在這次補建 tools/lint-indexed-call.mjs，不安裝相依套件或改入口
   --no-design     不建這三個檔，也用來取消上次的 design 選項（已建的檔不動）
   --with-quota-notice  第一次安裝的預設：裝 Claude Code 的額度提醒 mod 到 .claude/skills/quota-notice/（kit 擁有，每次覆寫）。
                   5 小時額度用到 50／75／90／97%、每週用到 99% 時把做法交給模型，75% 起擋下新子代理。Codex 不適用
@@ -85,7 +83,6 @@ while [ $# -gt 0 ]; do
     --dry-run) DRY=1; shift ;;
     --with-hooks) WITH_HOOKS=1; shift ;;
     --no-hooks) WITH_HOOKS=0; shift ;;
-    --with-js-lint) WITH_JS_LINT=1; shift ;;
     --with-design) WITH_DESIGN=1; shift ;;
     --no-design) WITH_DESIGN=0; shift ;;
     --with-quota-notice) WITH_QUOTA=1; shift ;;
@@ -176,10 +173,6 @@ for d in docs docs/plans docs/procedures docs/agents ${DOC}ROADMAP tools; do
   fi
 done
 PREFLIGHT_FILES="CLAUDE.md AGENTS.md ${DOC}QUESTIONS.md ${DOC}ROADMAP.md ${DOC}ROADMAP/later.md ${DOC}ROADMAP/parked.md ${DOC}DECISIONS.md ${DOC}STATE.md docs/spec.md docs/plans/README.md docs/project-rules.md docs/testing.md docs/cold-review.md tools/outline.py .collab-kit-version .collab-kit-manifest"
-if [ "$WITH_JS_LINT" -eq 1 ]; then
-  PREFLIGHT_FILES="$PREFLIGHT_FILES tools/lint-indexed-call.mjs"
-  [ -f "$ASSETS/lint-indexed-call.mjs" ] || problem "--with-js-lint 缺少 lint-indexed-call.mjs"
-fi
 PREFLIGHT_FILES="$PREFLIGHT_FILES$KIT_DOCS"
 if [ "$WITH_DESIGN" -eq 1 ]; then
   PREFLIGHT_FILES="$PREFLIGHT_FILES ${DOC}DESIGN.md docs/uiux-exploration.md docs/uiux-resources.md"
@@ -557,9 +550,6 @@ install_file "project-rules.md"      "docs/project-rules.md"
 install_file "testing.md"            "docs/testing.md"
 install_file "cold-review.md"         "docs/cold-review.md"
 install_file "outline.py"            "tools/outline.py"
-if [ "$WITH_JS_LINT" -eq 1 ]; then
-  install_file "lint-indexed-call.mjs" "tools/lint-indexed-call.mjs"
-fi
 if [ "$WITH_DESIGN" -eq 1 ]; then
   install_file "design/DESIGN.md"            "${DOC}DESIGN.md"
   install_file "design/uiux-exploration.md"  "docs/uiux-exploration.md"
