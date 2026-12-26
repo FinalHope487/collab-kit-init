@@ -84,6 +84,10 @@ skills/collab-kit-init/
 - 需要 user 同意的動作（push `main` / `master`／預設分支、force push、密鑰檔、受保護檔第 2 次起）：Claude 回 `ask`，user 在原生權限提示按允許後由 agent 執行。Codex 的 `PreToolUse` 不支援 `ask`（回 `ask` 會讓工具照樣執行），一律 `deny`：push 與密鑰檔要 agent 用內建問答工具問 user，user 同意後由 user 自己執行；受保護檔 user 在問答裡同意後，agent 再改一次即放行。
 - `docs/spec.md`、`DESIGN.md` 還沒取得同意時，agent 把修改後的完整內容寫進 `<檔名>.proposed.md`（不受擋），並在 `QUESTIONS.md` 開一題；user 同意後由 agent 改原檔。
 - 專案已明寫放行 push `main` / `master` 時加 `--allow-push-main`（force push 與檔案工具的保護仍擋；不能和 `--no-hooks` 併用）。
+- **長期授權**：不想每次都被問的事，記在 `~/.collab-kit/grants.json`，所有專案、對話與 agent 共用，不進任何 repo。
+  - `python3 tools/hooks/grants.py` 列出；`add allow push-main 'github.com/你的帳號/*' '原話'` 加入；`add ask …` 設例外（以較嚴的為準）；`remove <編號>` 撤銷，馬上生效。
+  - 可授權的只有四件：`push-main`（hook 與 git 都會照它放行）、`merge-main`、`private-repo`、`kit-upgrade`（後三件靠 agent 照規則做）。force push、刪除、金鑰、花錢、對外發訊息不能長期授權。
+  - agent 要加入時，Claude 會跳出同意視窗，Codex 與 agy 要由你自己執行；撤銷不用問（撤銷「照樣要問」的例外除外，那等於放寬）。範圍一定要寫明帳號，不能授權到所有人的 repo；`git -c`、`--repo`、中途換資料夾這類讓 hook 看不準推去哪裡的寫法照舊會問。做法參考 Codex 的 rules（允許、要問，以較嚴的為準），但記的是「動作＋範圍」，不是整串指令。
 - 停用：`--no-hooks` 只是這次不裝；要移除先前裝的 hook 用 `--remove-hooks`（拿掉兩份設定裡我們的項目、刪安裝清單列過的 `tools/hooks/` kit 腳本與 kit 裝的 `pre-commit`，專案改過的先備份；之後重裝沿用不裝）。
 - 有沒有生效：每次 hook 觸發都把時間記進 `.git/collab-heartbeat/<agent>`；`python3 tools/hooks/collab_hook.py --health` 印出兩邊最後觸發時間，從沒觸發過印「未觸發」。安裝報告最後也會印一次。
 - Bash 的 `command` 若是陣列（有些 shell 工具版本如此）會逐項加引號接成字串再檢查；型別異常的輸入一律放行且不崩潰。

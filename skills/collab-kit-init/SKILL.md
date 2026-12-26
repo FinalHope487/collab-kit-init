@@ -30,7 +30,7 @@ disable-model-invocation: true
 | `assets/spec.md`、`assets/plans-README.md` | `docs/spec.md` 與 `docs/plans/README.md` 的模板 |
 | `assets/project-rules.md`、`assets/testing.md`、`assets/cold-review.md` | 專案自己填值的模板 |
 | `assets/design/` | 預設安裝（`--no-design` 不裝）：`DESIGN.md` 兩層介面規範（底線加預設風格）、`uiux-exploration.md` 上限探索流程、`uiux-resources.md` 外部資源索引 |
-| `assets/hooks/` | hook（預設安裝，`--no-hooks` 不裝）：`collab_hook.py` 共用核心、`collab_adapters.py` 共用介面、`agent_<名稱>.py` 各家工具的差異、`git_guard.py` 與 `pre-push`／`pre-commit` 的 git 保護（任何 agent 都有效）、`doc_check.py` 文件檢查 |
+| `assets/hooks/` | hook（預設安裝，`--no-hooks` 不裝）：`collab_hook.py` 共用核心、`collab_adapters.py` 共用介面、`grants.py` user 的長期授權（列出、加入、撤銷）、`agent_<名稱>.py` 各家工具的差異、`git_guard.py` 與 `pre-push`／`pre-commit` 的 git 保護（任何 agent 都有效）、`doc_check.py` 文件檢查 |
 | `assets/agents/` | 各家工具的說明檔，裝到 `docs/agents/`：每家一份 `<名稱>.md`，沒有專屬檔的工具用 `generic.md`。共用規則不寫任何一家的名字；要支援新工具就加一份說明檔和一個 `agent_<名稱>.py`，核心與安裝腳本不用改 |
 | `scripts/merge_hooks.py` | 把 hook 設定冪等合併進各 agent 的設定檔（見步驟 5） |
 | `assets/environment.md` | 腳本不建；專案需要記外部事實時手動複製成 `docs/environment.md` |

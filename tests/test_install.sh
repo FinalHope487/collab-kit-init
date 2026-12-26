@@ -5,6 +5,8 @@ set -uo pipefail
 # Git Bash 的 ln -s 預設會改成複製檔案；要求建真 symlink，建不出來就讓 ln 失敗，而不是悄悄測到複本。
 export MSYS="${MSYS:+$MSYS }winsymlinks:nativestrict"
 
+export COLLAB_KIT_HOME="$(mktemp -d)"  # 不讀這台電腦真正的長期授權
+
 KIT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 INSTALL="$KIT/skills/collab-kit-init/scripts/install.sh"
 ASSETS="$KIT/skills/collab-kit-init/assets"
@@ -19,7 +21,7 @@ TWO_IMPORTS="$(printf '@AGENTS.md\n@STATE.md')"
 claude_is_two_imports() { [ "$(tr -d '\r' < "$1/CLAUDE.md")" = "$TWO_IMPORTS" ]; }
 
 WORK="$(mktemp -d)"
-trap 'rm -rf "$WORK"' EXIT
+trap 'rm -rf "$WORK" "$COLLAB_KIT_HOME"' EXIT
 
 # 安裝後要存在的檔
 FILES=(

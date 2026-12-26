@@ -3,7 +3,9 @@
 用法: python3 tests/test_hooks.py
 Codex 無法在這裡真正執行，所以 Codex 端用「官方文件規定的 stdin 格式」模擬輸入；Claude 端同樣以文件格式模擬。
 """
+import atexit
 import concurrent.futures
+import contextlib
 import json
 import os
 import re
@@ -18,6 +20,10 @@ import warnings
 
 # 測試裡為了簡短用了 open(...).read()，關掉 ResourceWarning 的雜訊（只影響本測試檔）
 warnings.simplefilter("ignore", ResourceWarning)
+
+# 測試不能讀到這台電腦真正的長期授權
+os.environ["COLLAB_KIT_HOME"] = tempfile.mkdtemp(prefix="collab-kit-home-")
+atexit.register(shutil.rmtree, os.environ["COLLAB_KIT_HOME"], True)
 
 KIT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SKILL = os.path.join(KIT, "skills", "collab-kit-init")
@@ -1921,6 +1927,168 @@ class EveryTool(unittest.TestCase):
                 code = re.search(r"開工代碼：([0-9a-f]{8})", run(["python3", tool, "--start"], cwd=self.repo).stdout).group(1)
             self.assertEqual("data/notes.json（開始時" in run(["python3", tool, "--finish", code], cwd=self.repo).stdout, expect)
         self.assertNotEqual(run(["python3", tool, "--finish", "00000000"], cwd=self.repo).returncode, 0)
+
+
+class Grants(unittest.TestCase):
+    """user 的長期授權：一個檔案，兩個檢查點都讀它。"""
+    URL = "https://github.com/Owner/app.git"
+
+    def setUp(self):
+        self.home = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.home, True)
+        patch = mock.patch.dict(os.environ, {"COLLAB_KIT_HOME": self.home})
+        patch.start()
+        self.addCleanup(patch.stop)
+        os.environ.pop("COLLAB_USER_OK", None)
+        self.repo = new_repo()
+        self.addCleanup(shutil.rmtree, self.repo, True)
+        copy_hooks(self.repo)
+        git(self.repo, "commit", "-q", "--allow-empty", "-m", "x")
+        git(self.repo, "branch", "-M", "main")
+        git(self.repo, "remote", "add", "origin", self.URL)
+        git(self.repo, "remote", "add", "other", "git@github.com:Someone/app.git")
+
+    def grants(self, *args):
+        return run(["python3", os.path.join(self.repo, "tools", "hooks", "grants.py")] + list(args), cwd=self.repo)
+
+    def allow(self, scope="github.com/owner/*", decision="allow"):
+        done = self.grants("add", decision, "push-main", scope, "以後直接推")
+        self.assertEqual(done.returncode, 0, done.stderr)
+
+    def asked(self, command, agent="claude"):
+        return verdict(hook(agent, dict(bash_payload(self.repo, command), session_id="s1")))[0]
+
+    def guard(self, url, local=None, remote="0" * 40):
+        head = git(self.repo, "rev-parse", "HEAD").strip()
+        with contextlib.suppress(FileNotFoundError):  # 前面問過留下的一次性記號，這裡要單獨看授權
+            os.unlink(os.path.join(self.repo, ".git", "collab-push-pass"))
+        return run(["python3", os.path.join(self.repo, "tools", "hooks", "git_guard.py"), "push", "origin", url],
+                   stdin="refs/heads/main %s refs/heads/main %s\n" % (local or head, remote), cwd=self.repo).returncode
+
+    def test_granted_push_is_not_asked_again_at_either_check(self):
+        self.assertEqual((self.asked("git push"), self.guard(self.URL)), ("ask", 1))
+        self.allow()
+        self.assertEqual((self.asked("git push"), self.guard(self.URL)), (None, 0))
+        self.assertIsNone(self.asked("git push origin main"))
+        self.assertIsNone(self.asked("git push https://github.com/owner/app main"))
+
+    def test_other_owners_are_still_asked(self):
+        self.allow()
+        self.assertEqual(self.asked("git push other main"), "ask")
+        for url in ("https://github.com/someone/app", "https://github.com/ownerx/app", "https://evil.com/github.com/owner/app",
+                    "https://github.com@evil.com/owner/app", "https://github.com/owner/../someone/app", "/tmp/github.com/owner/app",
+                    "https://evil.com#@github.com/owner/app", ""):
+            self.assertEqual(self.guard(url), 1, url)
+
+    def test_same_repo_in_other_url_forms(self):
+        self.allow("github.com/Owner/app")
+        for url in ("git@github.com:Owner/app.git", "ssh://git@github.com:22/Owner/app", "https://user@github.com/owner/app/"):
+            self.assertEqual(self.guard(url), 0, url)
+
+    def test_the_strictest_decision_wins(self):
+        self.allow()
+        self.allow("github.com/owner/app", "ask")
+        self.assertEqual((self.asked("git push"), self.guard(self.URL)), ("ask", 1))
+        with open(os.path.join(self.repo, ".collab-kit-manifest"), "w", encoding="utf-8") as f:
+            f.write("# option: hooks=1 allow-push-main=1\n")
+        self.assertEqual(self.guard(self.URL), 1)
+
+    def test_force_and_delete_are_never_covered(self):
+        self.allow()
+        for command in ("git push --force origin main", "git push origin :main", "git push --force-with-lease"):
+            self.assertEqual(self.asked(command), "ask", command)
+        self.assertEqual(self.guard(self.URL, local="0" * 40, remote="1" * 40), 1)
+        self.assertEqual(self.guard(self.URL, remote="1" * 40), 1)
+        self.assertEqual(self.grants("add", "allow", "force-push", "*", "x").returncode, 2)
+
+    def test_remove_takes_effect_at_once(self):
+        self.allow()
+        self.assertIn("1. 直接做", self.grants().stdout)
+        self.assertEqual(self.grants("remove", "1").returncode, 0)
+        self.assertEqual((self.asked("git push"), self.guard(self.URL)), ("ask", 1))
+        self.assertEqual(self.grants("remove", "1").returncode, 2)
+
+    def test_broken_file_grants_nothing(self):
+        item = '[{"action": %s, "scope": "%s", "decision": "%s"}]'
+        for text in ("{", "[1]", "{}", item % ('"push-main"', "github.com/owner/*", "yes"), item % ("[]", "github.com/owner/*", "allow"),
+                     item % ('"push-main"', "*", "allow"), "[" * 100000):
+            with open(os.path.join(self.home, "grants.json"), "w", encoding="utf-8") as f:
+                f.write(text)
+            self.assertEqual((self.asked("git push"), self.guard(self.URL)), ("ask", 1), text[:80])
+            self.assertEqual(self.grants("add", "allow", "push-main", self.URL, "x").returncode, 1)
+
+    def test_file_saved_by_notepad_still_works(self):
+        self.allow()
+        path = os.path.join(self.home, "grants.json")
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+        with open(path, "w", encoding="utf-8-sig") as f:
+            f.write(text)
+        self.assertEqual((self.asked("git push"), self.guard(self.URL)), (None, 0))
+
+    def test_scope_is_understood_or_refused(self):
+        self.allow()
+        for scope in ("github.com/owner/app.git", "github.com/Owner/app/", "https://github.com/owner/app"):
+            self.allow(scope, "ask")
+            self.assertEqual(self.guard(self.URL), 1, scope)
+            self.assertEqual(self.grants("remove", "2").returncode, 0)
+        for scope in ("*", "owner/app", "github.com/*", "github.com/*/app", "github.com/owner*", "github.com/[a-z]*/app", ""):
+            self.assertEqual(self.grants("add", "allow", "push-main", scope, "x").returncode, 2, scope)
+
+    def test_pushing_somewhere_else_is_not_covered(self):
+        self.allow()
+        theirs = new_repo()
+        self.addCleanup(shutil.rmtree, theirs, True)
+        git(theirs, "commit", "-q", "--allow-empty", "-m", "x")
+        git(theirs, "branch", "-M", "main")
+        git(theirs, "remote", "add", "origin", "https://github.com/someone/app")
+        there = theirs.replace("\\", "/")
+        for command in ("git -C '%s' push" % there, "cd '%s' && git push" % there, "cd '%s'; git push origin main" % there,
+                        "git --git-dir='%s/.git' push" % there, "GIT_DIR='%s/.git' git push" % there, "git push --repo=other",
+                        "git push --repo other", "git remote set-url origin https://github.com/someone/app && git push",
+                        "git -c remote.pushDefault=other push", "git -c url.https://github.com/someone/.insteadOf=https://github.com/owner/ push",
+                        "git push && git -C '%s' push" % there, "true && cd '%s' && git push" % there,
+                        'bash -c "cd %s && git push"' % there, "bash -c 'cd %s; git push origin main'" % there,
+                        'powershell -Command "cd %s; git push"' % there, 'pwsh -c "Set-Location %s; git push"' % there,
+                        'cmd /c "cd %s && git push"' % there, "env -C '%s' git push" % there, "env --chdir='%s' git push" % there,
+                        "git submodule foreach git push origin main"):
+            self.assertEqual(self.asked(command), "ask", command)
+
+    def test_every_push_address_must_be_covered(self):
+        self.allow()
+        git(self.repo, "remote", "set-url", "--add", "--push", "origin", self.URL)
+        self.assertIsNone(self.asked("git push"))
+        git(self.repo, "remote", "set-url", "--add", "--push", "origin", "https://github.com/someone/app")
+        self.assertEqual(self.asked("git push"), "ask")
+        git(self.repo, "config", "url.https://github.com/someone/.insteadOf", "https://github.com/owner/")
+        self.assertEqual(self.asked("git push https://github.com/owner/app main"), "ask")
+
+    def test_common_ways_to_name_the_folder_are_covered(self):
+        self.allow()
+        here, home = self.repo.replace("\\", "/"), tempfile.gettempdir()
+        for command in ("cd '%s' && git push" % here, "git -C '%s' push origin main" % here, "cd %s && git push origin main 2>&1 | tail -3" % here):
+            payload = dict(bash_payload(home, command), session_id="s1")
+            self.assertIsNone(verdict(hook("claude", payload))[0], command)
+
+    def test_adding_a_grant_is_the_users_decision(self):
+        add = "python3 tools/hooks/grants.py add allow push-main '*' 'x'"
+        self.assertEqual((self.asked(add), self.asked(add, "codex")), ("ask", "deny"))
+        self.assertEqual(self.asked(add + "; git push -f"), "deny")
+        self.allow()
+        self.allow("github.com/owner/app", "ask")
+        self.assertEqual(self.asked("python3 tools/hooks/grants.py remove 2"), "ask")  # 撤銷例外等於放寬
+        for command in ("python3 tools/hooks/grants.py", "python3 tools/hooks/grants.py remove 1",
+                        "cat ~/.collab-kit/grants.json", "git commit -m 'docs: grants.py add allow'"):
+            self.assertIsNone(self.asked(command), command)
+        edit = {"hook_event_name": "PreToolUse", "cwd": self.repo, "session_id": "s1", "tool_name": "Write",
+                "tool_input": {"file_path": os.path.join(os.path.expanduser("~"), ".collab-kit", "grants.json"), "content": "[]"}}
+        self.assertEqual(verdict(hook("claude", edit))[0], "ask")
+
+    def test_session_start_lists_them_even_after_compaction(self):
+        self.allow()
+        for source in ("startup", "compact"):
+            done = hook("claude", {"hook_event_name": "SessionStart", "cwd": self.repo, "session_id": "s1", "source": source})
+            self.assertIn("github.com/owner/*", done.stdout)
 
 
 class GitGuard(unittest.TestCase):
