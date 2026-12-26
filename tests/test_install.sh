@@ -32,6 +32,18 @@ FILES=(
   tools/outline.py .collab-kit-version
 )
 
+echo "== 全域 core.hooksPath =="
+G="$WORK/global-hooks"; mkdir -p "$G/shared" "$G/p" "$G/own"; git -C "$G/p" init -q; git -C "$G/own" init -q
+GIT_CONFIG_GLOBAL="$G/config" git config --global core.hooksPath "$G/shared"
+GIT_CONFIG_GLOBAL="$G/config" bash "$INSTALL" --layout root --project "$G/p" > "$G/p.out" 2>&1; RC=$?
+check "全域 hooksPath：裝進專案自己的 .git/hooks，不寫共用資料夾，並提醒要轉呼叫" "[ $RC -eq 0 ] && [ -f '$G/p/.git/hooks/pre-commit' ] && [ -f '$G/p/.git/hooks/pre-push' ] && [ -z \"\$(ls -A '$G/shared')\" ] && grep -q '全域設了 core.hooksPath' '$G/p.out'"
+printf '#!/bin/sh\n# collab-kit-init pre-commit\n' > "$G/shared/pre-commit"
+GIT_CONFIG_GLOBAL="$G/config" bash "$INSTALL" --layout root --project "$G/p" --remove-hooks > "$G/p.out" 2>&1; RC=$?
+check "全域 hooksPath：--remove-hooks 只移除專案自己的" "[ $RC -eq 0 ] && [ ! -e '$G/p/.git/hooks/pre-commit' ] && [ -f '$G/shared/pre-commit' ]"
+git -C "$G/own" config core.hooksPath .hooks
+GIT_CONFIG_GLOBAL="$G/config" bash "$INSTALL" --layout root --project "$G/own" > "$G/own.out" 2>&1; RC=$?
+check "專案自己設的 hooksPath 照舊使用" "[ $RC -eq 0 ] && [ -f '$G/own/.hooks/pre-commit' ] && ! grep -q '全域設了 core.hooksPath' '$G/own.out'"
+
 echo "== 全新專案 =="
 P="$WORK/fresh"; mkdir -p "$P"; git -C "$P" init -q
 bash "$INSTALL" --layout root --project "$P" > "$WORK/fresh.out" 2>&1; RC=$?

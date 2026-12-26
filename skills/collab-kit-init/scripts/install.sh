@@ -184,6 +184,17 @@ for f in $PREFLIGHT_FILES; do
   if [ -L "$PROJECT/$f" ] && [ ! -e "$PROJECT/$f" ]; then problem "$f 是斷掉的 symlink"
   elif [ -e "$PROJECT/$f" ] && [ ! -f "$PROJECT/$f" ]; then problem "$f 存在但不是一般檔案（可能是目錄）"; fi
 done
+# core.hooksPath 設在 user 的全域設定時，git 會指到所有專案共用的資料夾；這個專案的 hook 不能裝進那裡，放回專案自己的 hooks 目錄
+hooks_path_is_shared() {
+  case "$(git -C "$PROJECT" config --show-scope --get core.hooksPath)" in
+    global*|system*) git -C "$PROJECT" rev-parse --git-common-dir >/dev/null 2>&1 ;;
+    *) false ;;
+  esac
+}
+repo_hooks_dir() {
+  if hooks_path_is_shared; then printf '%s/hooks\n' "$(git -C "$PROJECT" rev-parse --git-common-dir)"
+  else git -C "$PROJECT" rev-parse --git-path hooks; fi
+}
 # 路徑上任何一層父目錄是 symlink，檔案就會寫到連結的另一端（可能在專案外）。每個要寫的路徑都逐層檢查，同一層只報一次。
 SYMLINK_DIRS_SEEN=" "
 check_parent_chain() {  # $1=專案相對路徑
@@ -288,7 +299,7 @@ if [ "$WITH_HOOKS" -eq 1 ]; then
   elif [ "$(cd "$GIT_TOP" && pwd -P)" != "$(cd "$PROJECT" && pwd -P)" ]; then
     problem "--project 不是 git 專案的頂層目錄（頂層是 $GIT_TOP）：hook 以 git 根目錄找腳本，裝在子目錄會全部失效。請對頂層目錄安裝，或加 --no-hooks 不裝 hook"
   else
-    GIT_HOOKS_DIR="$(git -C "$PROJECT" rev-parse --git-path hooks)"
+    GIT_HOOKS_DIR="$(repo_hooks_dir)"
     case "$GIT_HOOKS_DIR" in /*) ;; *) GIT_HOOKS_DIR="$PROJECT/$GIT_HOOKS_DIR" ;; esac
     if { [ -e "$GIT_HOOKS_DIR" ] && [ ! -d "$GIT_HOOKS_DIR" ]; } || { [ -L "$GIT_HOOKS_DIR" ] && [ ! -e "$GIT_HOOKS_DIR" ]; }; then
       problem "git hooks 目錄 $GIT_HOOKS_DIR 不是目錄（或是斷掉的 symlink）：無法安裝 pre-commit"
@@ -612,6 +623,7 @@ if [ "$WITH_HOOKS" -eq 1 ]; then
     mkdir -p "$GIT_HOOKS_DIR"; cp "$HOOK_SRC" "$HOOK_DEST"; chmod +x "$HOOK_DEST"; report "建立" "git $gh"
   fi
   done
+  if hooks_path_is_shared; then report "注意" "全域設了 core.hooksPath：$(git -C "$PROJECT" config --get core.hooksPath) 裡的同名 hook 要再執行 $GIT_HOOKS_DIR 的，這裡裝的才有作用"; fi
 fi
 # ---- --remove-hooks：移除先前裝的 hook（只動 kit 裝的東西；專案改過的先備份）----
 remove_kit_file() {  # $1=專案相對路徑  $2=kit 版來源。只刪安裝清單（manifest）列過的檔
@@ -646,7 +658,7 @@ if [ "$REMOVE_HOOKS" -eq 1 ]; then
   done
   for rel in $HOOK_FILES; do remove_kit_file "$rel" "$ASSETS/hooks/$(basename "$rel")"; done
   if [ "$DRY" -eq 0 ]; then rmdir "$PROJECT/tools/hooks" 2>/dev/null || true; fi  # 只刪空目錄；專案自己放的檔留著
-  RM_HOOKS_DIR="$(git -C "$PROJECT" rev-parse --git-path hooks 2>/dev/null || true)"
+  RM_HOOKS_DIR="$(repo_hooks_dir 2>/dev/null || true)"
   if [ -n "$RM_HOOKS_DIR" ]; then
     case "$RM_HOOKS_DIR" in /*) ;; *) RM_HOOKS_DIR="$PROJECT/$RM_HOOKS_DIR" ;; esac
     for gh in pre-commit pre-push; do
