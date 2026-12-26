@@ -18,6 +18,7 @@
 stdout 一行：created、updated<TAB>備份檔路徑、unchanged。
 只動命令含 tools/hooks/collab_hook.py 的項目：先移除舊的、再加新的，其他事件、其他項目原封不動；
 移除後變成空陣列的事件就刪掉那個鍵；重跑結果相同。
+各家另有 settings（例如 Claude Code 的 attribution，關掉提交署名）：專案沒寫才補上，已經有就不動；--remove 不移除。
 """
 import json
 import os

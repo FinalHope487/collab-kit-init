@@ -43,7 +43,7 @@ kit 擁有，每次安裝整份覆寫：
 
 ## hook
 
-`install.sh` 預設就裝 hook（會改專案的 `.claude/settings.json`、`.codex/hooks.json`、`.agents/hooks.json` 與 git 的 `pre-commit`、`pre-push`），加 `--no-hooks` 不裝；`--with-hooks` 是舊參數，等同預設。安裝報告的〈安裝的 hook〉段逐項列出事件、matcher、作用與設定檔，安裝的 agent 要原樣列給 user；`--no-hooks` 時寫「未安裝 hook」。**Claude Code 與 Codex 都用 hook，共用同一份核心**，兩邊相同條件執行相同動作；差異只在輸入格式（集中在 `collab_adapters.py`）與 Codex 專屬的設定。
+`install.sh` 預設就裝 hook（會改專案的 `.claude/settings.json`、`.codex/hooks.json`、`.agents/hooks.json` 與 git 的 `pre-commit`、`pre-push`），加 `--no-hooks` 不裝；`--with-hooks` 是舊參數，等同預設。裝 hook 時，`.claude/settings.json` 沒有 `attribution` 這個鍵就補上一份，關掉 Claude Code 的提交與 PR 署名；已經有就不動，`--no-hooks` 不補，`--remove-hooks` 也不移除。安裝報告的〈安裝的 hook〉段逐項列出事件、matcher、作用與設定檔，安裝的 agent 要原樣列給 user；`--no-hooks` 時寫「未安裝 hook」。**Claude Code 與 Codex 都用 hook，共用同一份核心**，兩邊相同條件執行相同動作；差異只在輸入格式（集中在 `collab_adapters.py`）與 Codex 專屬的設定。
 
 | 項目 | 做什麼 | Claude Code 與 Codex |
 |---|---|---|

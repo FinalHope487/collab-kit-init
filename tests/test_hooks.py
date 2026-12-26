@@ -1577,6 +1577,22 @@ class Merge(unittest.TestCase):
         except (OSError, NotImplementedError, AttributeError):
             self.skipTest("這個環境建不出 symlink")
 
+    def test_attribution_is_turned_off_unless_the_project_set_it(self):
+        off = {"commit": "", "pr": "", "sessionUrl": False}
+        for before, after in (({"x": 1}, off), ({"attribution": {"commit": "mine"}}, {"commit": "mine"})):
+            t = os.path.join(self.dir, "s.json")
+            with open(t, "w", encoding="utf-8") as f:
+                json.dump(before, f)
+            self.merge(t, "claude", "apply")
+            self.assertEqual(json.load(open(t, encoding="utf-8"))["attribution"], after)
+            self.assertEqual(self.merge(t, "claude", "apply").stdout.strip(), "unchanged")
+            self.merge(t, "claude", "apply", "--remove")
+            self.assertEqual(json.load(open(t, encoding="utf-8"))["attribution"], after)  # 停用 hook 不會把署名開回來
+        for agent in ("codex", "agy"):
+            t = os.path.join(self.dir, agent + ".json")
+            self.merge(t, agent, "apply")
+            self.assertNotIn("attribution", open(t, encoding="utf-8").read())
+
     def test_temp_name_already_taken_is_not_clobbered(self):
         # 舊版固定用 <target>.collab-tmp 且截斷開啟：該名稱若已被別的檔佔用，內容會被蓋掉
         t = os.path.join(self.dir, "s.json")
