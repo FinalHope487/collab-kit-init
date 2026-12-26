@@ -2338,11 +2338,12 @@ class InstallWithHooks(unittest.TestCase):
     def test_own_pre_commit_is_updated(self):
         self.install("--with-hooks")
         path = os.path.join(self.repo, ".git", "hooks", "pre-commit")
-        with open(path, "a") as f:
-            f.write("# stale\n")
+        text = open(path, encoding="utf-8").read()
+        with open(path, "w", encoding="utf-8", newline="\n") as f:  # 舊版：kit 的一行和現在不同（只多幾行是專案自己加的，會保留）
+            f.write(text.replace('exec python3 "$f"', 'python3 "$f"  # stale'))
         done = self.install("--with-hooks")
-        self.assertNotIn("# stale", open(path).read())
-        self.assertIn("# stale", open(path + ".bak").read())  # 覆寫前先留備份
+        self.assertEqual(open(path, encoding="utf-8").read(), text)
+        self.assertIn("# stale", open(path + ".bak", encoding="utf-8").read())  # 覆寫前先留備份
         self.assertIn("pre-commit.bak", done.stdout)
 
     def test_non_git_project_aborts_without_writing(self):

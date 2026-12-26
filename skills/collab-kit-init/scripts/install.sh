@@ -396,6 +396,9 @@ report() { REPORT="${REPORT}$(printf '  %-8s %s' "$1" "$2")
 mark_touched() { TOUCHED="${TOUCHED}$1
 "; }
 same_text() { cmp -s <(tr -d '\r' < "$1") <(tr -d '\r' < "$2"); }
+only_added() {  # $1=現有檔  $2=kit 版：kit 的每一行都依序在裡面，只是另外多了行
+  awk '{ sub(/\r$/, "") } FNR == NR { want[++n] = $0; next } i < n && $0 == want[i + 1] { i++ } END { exit i != n }' "$2" "$1"
+}
 # 已存在的 .bak 不覆蓋：它可能是使用者還沒搬走內容的舊檔。依序用 .bak、.bak.1、.bak.2……
 # 斷掉的 symlink 也算已佔用（-e 對它是 false，cp 會寫穿到連結的另一端）
 next_free() {
@@ -607,12 +610,13 @@ if [ "$WITH_HOOKS" -eq 1 ]; then
   if [ -e "$HOOK_DEST" ] || [ -L "$HOOK_DEST" ]; then
     if [ -f "$HOOK_DEST" ] && [ ! -L "$HOOK_DEST" ] && grep -q "collab-kit-init $gh" "$HOOK_DEST"; then
       if same_text "$HOOK_DEST" "$HOOK_SRC"; then report "已是新版" "git $gh"
+      elif only_added "$HOOK_DEST" "$HOOK_SRC"; then report "已是新版" "git $gh（保留專案另外加的行）"
       elif [ "$DRY" -eq 1 ]; then report "待覆寫" "git $gh（舊檔留成 $(shown "$(backup_dest git-hooks/$gh "$HOOK_DEST")")）"
       else
         HBAK="$(backup_dest git-hooks/$gh "$HOOK_DEST")"
         make_backup "$HOOK_DEST" "$HBAK" git-hooks/$gh "覆寫自己裝的 $gh"
         cp "$HOOK_SRC" "$HOOK_DEST"; chmod +x "$HOOK_DEST"
-        report "覆寫" "git $gh（舊檔留成 $(shown "$HBAK")）"
+        report "覆寫" "git $gh（舊檔留成 $(shown "$HBAK")；專案在裡面加過的行沒有帶過來，要自己補回）"
       fi
     else
       report "略過" "git $gh：已有別的 hook，不覆蓋。請在它裡面加一行 $GH_LINE"

@@ -376,7 +376,11 @@ if command -v python3 >/dev/null 2>&1; then
   check "--with-hooks 加 --backup-dir：舊 .codex/hooks.json 備份在 <dir>/.codex/hooks.json" "grep -q 'my-codex-config' \"\$BK/.codex/hooks.json\" && ! grep -q collab_hook \"\$BK/.codex/hooks.json\""
   check "--with-hooks 加 --backup-dir：index.md 列出 settings.json 與 hooks.json" "grep -q '.claude/settings.json' \"\$BK/index.md\" && grep -q '.codex/hooks.json' \"\$BK/index.md\""
   check "--with-hooks：清單列 tools/hooks 的全部腳本，不列設定檔" "[ \"\$(grep -c '  tools/hooks/' \"\$P/.collab-kit-manifest\")\" = \"\$(ls \"\$ASSETS\"/hooks/*.py | grep -c .)\" ] && ! grep -q 'settings.json' \"\$P/.collab-kit-manifest\""
-  printf '# local edit\n' >> "$P/.git/hooks/pre-commit"
+  sed -i '2a echo project check   # added by the project' "$P/.git/hooks/pre-commit"
+  cp "$P/.git/hooks/pre-commit" "$WORK/added.hook"
+  bash "$INSTALL" --layout root --project "$P" --with-hooks --backup-dir "$BK" > "$WORK/added.out" 2>&1; RC=$?
+  check "重裝時保留專案在 pre-commit 另外加的行" "[ $RC -eq 0 ] && cmp -s \"\$P/.git/hooks/pre-commit\" \"\$WORK/added.hook\" && grep -q '保留專案另外加的行' \"\$WORK/added.out\" && [ ! -e \"\$BK/git-hooks/pre-commit\" ]"
+  sed -i 's/^exec python3 .*/: # local edit/' "$P/.git/hooks/pre-commit"
   bash "$INSTALL" --layout root --project "$P" --with-hooks --backup-dir "$BK" > "$WORK/bkhooks2.out" 2>&1; RC=$?
   check "--with-hooks 重裝（pre-commit 被改過）：結束碼 0，舊 pre-commit 備份在 <dir>/git-hooks/pre-commit、index.md 有記、專案與 .git/hooks 內沒有 .bak" "[ $RC -eq 0 ] && grep -q 'local edit' \"\$BK/git-hooks/pre-commit\" && grep -q 'git-hooks/pre-commit' \"\$BK/index.md\" && no_bak_in \"\$P\" && no_bak_in \"\$P/.git/hooks\""
   bash "$INSTALL" --layout root --project "$P" --no-hooks --backup-dir "$BK" > "$WORK/bkhooks3.out" 2>&1; RC=$?
